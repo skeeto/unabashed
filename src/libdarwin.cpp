@@ -45,6 +45,13 @@ static b32 hostthread(i64)
     return 0;
 }
 
+// The vnode's name, as getcwd's own: perhaps a removed directory's old
+// name, which then leads nowhere, or elsewhere.
+static b32 fdname(i32 fd, char buf[PATH_MAX])
+{
+    return !fcntl(fd, F_GETPATH, buf);
+}
+
 // Every program watched no more (the kqueue stays, for the next run)
 static void unwatchall(Lib *l)
 {

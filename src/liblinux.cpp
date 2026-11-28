@@ -65,6 +65,23 @@ static b32 hostthread(i64 tid)
     return tid>0 && !access(path, F_OK);
 }
 
+// The name /proc gives the descriptor, where /proc is mounted: a
+// removed directory's ends in " (deleted)", leading nowhere.
+static b32 fdname(i32 fd, char buf[PATH_MAX])
+{
+    char path[48] = "/proc/self/fd/";
+    i32  len = 14;
+    char digits[12];
+    i32  nd = 0;
+    for (i32 v = fd; v > 0; v /= 10) digits[nd++] = (char)('0' + v%10);
+    while (nd) path[len++] = digits[--nd];
+    path[len] = 0;
+    ssize_t n = fd>0 ? readlink(path, buf, PATH_MAX) : -1;
+    if (n<0 || n>=PATH_MAX) return 0;
+    buf[n] = 0;
+    return 1;
+}
+
 // Every program watched no more, and the epoll gone: their descriptors
 // closed with the rest
 static void unwatchall(Lib *l)

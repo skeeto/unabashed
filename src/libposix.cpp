@@ -118,7 +118,8 @@ struct Lib {
 // program's pidfd in one epoll descriptor, macOS its exit in a kqueue,
 // and waits poll that one descriptor. A program not watched (an old
 // kernel, the descriptor budget spent, already gone) is polled with
-// WNOHANG, backing off.
+// WNOHANG, backing off. fdname is the system's name for a descriptor's
+// file, where it keeps one.
 static void watchkid(Lib *, LibKid *);
 static b32  watching(LibKid *);
 static void unwatchkid(Lib *, LibKid *);
@@ -127,6 +128,7 @@ static void unwatchall(Lib *);
 static void rewatch(Lib *);
 static i32  newwatch(Lib *);
 static b32  hostthread(i64 tid);
+static b32  fdname(i32 fd, char buf[PATH_MAX]);
 static b32  blockraised(Lib *);
 static void unraise();
 static CpuTimes threadcpu();  // the calling thread's own
@@ -443,6 +445,47 @@ static OsPipe libpipe(Os *os)
 static void lib_dir(Os *os, DIR *d)
 {
     ((Lib *)os)->dir = d;
+}
+
+// A directory's pin (plt_cwd) is one of the run's descriptors, closed
+// with the rest as it ends, and taken only well within the budget: up
+// to an eighth of it past 16, so that a low limit holds none.
+static i32 lib_pin(Os *os, i32 fd)
+{
+    Lib *l = (Lib *)os;
+    i32  n = 0;
+    for (i32 i = 0; i < NPIN; i++) n += os->pins[i].fd != 0;
+    if (n>=(l->maxfds-16)/8 || l->nfds+16>l->maxfds) {
+        close(fd);
+        return -1;
+    }
+    return fdtake(l, fd);
+}
+
+static void lib_unpin(Os *os, i32 fd)
+{
+    fdgive((Lib *)os, fd);
+}
+
+// The system's name for a pin (fdname), if it still leads to the pin,
+// as getcwd's once in it: ENOENT once it is removed. Null with no error
+// where the system gives none (no /proc, too long).
+static Str lib_pinname(Arena *a, i32 fd, i32 *err)
+{
+    *err = 0;
+    Arena save = *a;
+    char *buf  = (char *)allocbytes(a, PATH_MAX);
+    struct stat pin, st;
+    if (fstat(fd, &pin) || !fdname(fd, buf)) {
+        *a = save;
+        return {};
+    }
+    if (*buf!='/' || stat(buf, &st) || st.st_dev!=pin.st_dev || st.st_ino!=pin.st_ino) {
+        *a   = save;
+        *err = E_NOENT;
+        return {};
+    }
+    return fromcstr(buf);
 }
 
 static char *lib_tmpdir(Os *os)
@@ -1534,6 +1577,8 @@ static void teardown(Lib *l)
     }
     l->nfds = 0;
     unwatchall(l);  // the descriptors closed with the rest
+    for (i32 i = 0; i < NPIN; i++) os->pins[i] = {};  // likewise
+    os->pinclock = 0;
 
     if (l->term) termback(l);
 

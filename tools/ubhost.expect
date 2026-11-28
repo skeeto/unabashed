@@ -90,14 +90,6 @@ t/exec/1057-start-no-stdout.sh      fd 1 or 2 closed: writes and dups succeed
 t/exec/1058-start-no-input.sh       commands read from a closed fd 0 are none (0, not 126)
 t/posix/013-closed-std-in-job.sh    a job's dup of a closed fd 1 or 2 succeeds
 
-# The working directory is held by name: the library never moves the
-# host's cwd and pins no directory (plt_cwd), so a removed one is lost
-# to programs, and a moved one to the run's relative names and pwd -P
-t/posix/004-gone-cwd.sh             programs refused in a removed directory
-t/posix/005-background-children.sh  likewise, from a background job
-t/posix/009-unnamed-start-dir.sh    a nested shell refused in a removed directory, and by name in the linked one (ELOOP)
-t/posix/018-lost-directory.sh       moved, removed or relinked: pwd -P and cd fail
-
 # Limits: the run never sets the process's (ulimit keeps a table, as a
 # subshell's, for its programs), and its descriptor budget is the
 # host's process's, beside the host's own and the run's copies of std

@@ -595,9 +595,15 @@ the suite tests that fail through the drop-in, with reasons:
   Under bash the parent process would run its trap.
 - Windows: no Ctrl-C judging, and no signal channel between separate
   shells.
-- The working directory is held by name: no directory is pinned
-  (plt_cwd), so programs cannot start in a removed one, and a moved one
-  is lost to relative names, `pwd -P` and `cd`.
+- The working directory is held by name. POSIX: the directories the
+  run enters are pinned too (plt_cwd), as the executable's are, but as
+  the run's own descriptors, closed as it ends, and none where its
+  budget is low (`ub_config.fds` under 24, as a `ulimit -n` under 96
+  makes it): there programs cannot start in a removed directory. As the
+  run never enters a pin, `pwd -P` and `cd` take the system's name for
+  it (`/proc/self/fd` on Linux, `F_GETPATH` on macOS) where getcwd's
+  would be, and the run's own relative names in a moved directory are
+  lost until one of them renames it.
 - `ulimit` keeps a table for the run's programs, as a subshell's; the
   run's own writes, descriptors and stack are not limited by it.
 - `ub_cmd.std` has no closed descriptor: ubhost passes the null device

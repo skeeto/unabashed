@@ -160,8 +160,11 @@ static u64 bitstake(u64 volatile *p)
 // os_waitproc gives it, lib_wait4 waits for them without reaping an
 // exit (its zombie keeps its group's id), lib_dir the directory
 // plt_list holds open, lib_tmpdir is TMPDIR from the run's
-// environment, and lib_ownsession is false in terminal mode, whose
-// programs stay in the host's session and group.
+// environment, lib_ownsession is false in terminal mode, whose
+// programs stay in the host's session and group, and lib_pin records a
+// directory's pin among the run's descriptors where its budget leaves
+// room (else closes it, -1), lib_unpin forgets one before its close,
+// and lib_pinname names a pin as getcwd would without entering it.
 static byte *lib_fiberstack(Os *, iz size);
 static void  lib_fiberunstack(Os *, byte *, iz size);
 static void  lib_spawnlock(b32 lock);
@@ -170,6 +173,9 @@ static pid_t lib_wait4(pid_t, i32 *status, i32 flags, struct rusage *);
 static void  lib_dir(Os *, DIR *);
 static char *lib_tmpdir(Os *);
 static b32   lib_ownsession();
+static i32   lib_pin(Os *, i32 fd);
+static void  lib_unpin(Os *, i32 fd);
+static Str   lib_pinname(Arena *, i32 fd, i32 *err);
 
 // The OS's own (linux.cpp, darwin.cpp), included after this module:
 // what Linux and macOS do differently.
@@ -372,7 +378,9 @@ static i32 highfd(i32 fd)
 // there even once the directory is renamed or removed, where its name
 // leads elsewhere or nowhere. The least recently used goes first, but
 // one its name still reaches before one only the descriptor can.
-// Without its pin a program starts at the name, or not at all.
+// Without its pin a program starts at the name, or not at all. The
+// library's are the run's descriptors, within its budget (lib_pin), and
+// close as it ends.
 
 #ifdef O_PATH
 enum : i32 { O_PIN = O_PATH|O_DIRECTORY|O_CLOEXEC };  // only search access
@@ -416,13 +424,20 @@ static void pinfd(Os *os, Str dir, i32 fd)
         }
         p = p ? p : reach ? reach : any;
     }
-    if (p->fd) close(p->fd);
+    if (p->fd) {
+        if constexpr (LIBMODE) lib_unpin(os, p->fd);
+        close(p->fd);
+    }
     p->fd = 0;
     struct stat st;
     fd = highfd(fd);
     if (fd<0 || fstat(fd, &st) || dir.len>=PATH_MAX) {
         if (fd >= 0) close(fd);
         return;
+    }
+    if constexpr (LIBMODE) {
+        fd = lib_pin(os, fd);
+        if (fd < 0) return;
     }
     p->fd   = fd;
     p->used = ++os->pinclock;
@@ -436,7 +451,6 @@ static void pinfd(Os *os, Str dir, i32 fd)
 static void plt_cwd(Os *os, Arena scratch, Str dir)
 {
     flushw(os);
-    if constexpr (LIBMODE) return;  // no descriptors held between runs
     Pin *p = findpin(os, dir);
     if (p && reachable(p)) {
         p->used = ++os->pinclock;  // still the same directory
@@ -478,14 +492,19 @@ static char *getcwdgrow(Arena *a)
 }
 
 // A pinned directory's name, from getcwd once in it, so ENOENT once it
-// is removed; the process returns to its own at once. Without
-// a pin (always in the library, which so never moves the host's), the
-// name's own resolution.
+// is removed; the process returns to its own at once. The library never
+// moves the host's: the system's name for the pin (lib_pinname). Without
+// a pin, or that name, the name's own resolution.
 static Str plt_getcwd(Os *os, Arena *a, Str dir, i32 *err)
 {
     flushw(os);
     *err = 0;
     Pin *p = findpin(os, dir);
+    if constexpr (LIBMODE) {
+        Str name = p ? lib_pinname(a, p->fd, err) : Str{};
+        if (name.data || *err) return name;
+        p = 0;  // no name for it: its name's
+    }
     if (!p) {
         char *buf = (char *)allocbytes(a, PATH_MAX);
         if (dir.len < PATH_MAX && realpath(cpath(a, dir), buf)) return fromcstr(buf);
