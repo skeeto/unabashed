@@ -127,8 +127,9 @@ static iz mainstack(byte *here, iz limit)
 #    define SPAWN_CLOSEFROM 1
 #  endif
 #endif
-// Library builds never give a program the terminal, and leave the
-// symbol out: a host may link against an older glibc than its headers
+// Library builds give a foreground group the terminal by fork
+// (forkspawn), and leave the symbol out: a host may link against an
+// older glibc than its headers
 #if defined(POSIX_SPAWN_TCSETPGROUP) && !UB_LIBRARY
 #  define SPAWN_TCSETPGRP 1
 #endif

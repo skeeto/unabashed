@@ -161,7 +161,8 @@ static u64 bitstake(u64 volatile *p)
 // exit (its zombie keeps its group's id), lib_dir the directory
 // plt_list holds open, lib_tmpdir is TMPDIR from the run's
 // environment, lib_ownsession is false in terminal mode, whose
-// programs stay in the host's session and group, and lib_pin records a
+// programs stay in the host's session, in its group or in a job's the
+// core asks for (Spawn.pgid), and lib_pin records a
 // directory's pin among the run's descriptors where its budget leaves
 // room (else closes it, -1), lib_unpin forgets one before its close,
 // and lib_pinname names a pin as getcwd would without entering it.
@@ -1375,8 +1376,10 @@ static Spawned plt_spawn(Os *os, Arena scratch, Spawn *s)
     p.fg      = s->fg;
     p.tty     = (i32)s->tty;
     if constexpr (LIBMODE) {
-        p.dfl  = ~p.ign;  // whatever the host does with them
-        p.pgid = 0;       // a session of its own, or the host's group
+        p.dfl = ~p.ign;  // whatever the host does with them
+        // A session of its own (where SETPGROUP would fail with SETSID),
+        // else, in terminal mode, the group the core asks for
+        if (lib_ownsession()) p.pgid = 0;
     }
 
     sigset_t all;
@@ -1385,7 +1388,10 @@ static Spawned plt_spawn(Os *os, Arena scratch, Spawn *s)
     pid_t pid = -1;
     i32 e = trispawn(&p, scratch, &pid);
     if (e < 0) e = forkspawn(&p, &pid);
-    if (!e) joingroup(pid, p.pgid, p.fg, p.tty);
+    // The library's forked child took the terminal before its exec: a
+    // late tcsetpgrp here could take it back from a program that moved
+    // it since (a nested bash -i)
+    if (!e) joingroup(pid, p.pgid, !LIBMODE && p.fg, p.tty);
     threadmask(SIG_SETMASK, &p.mask, 0);
     if (e) {
         r.err = coreerr(e);

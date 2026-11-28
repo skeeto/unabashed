@@ -218,6 +218,11 @@ static b32 lib_term(Os *)
 
 static void lib_stopwait(Os *, i32) {}  // POSIX only
 
+static u64 lib_ttybits(Os *)
+{
+    return 0;  // POSIX only
+}
+
 static c16 *lib_tmpdir(Os *os)
 {
     return ((Lib *)os)->tmpdir;

@@ -136,7 +136,8 @@ static iz mainstack(byte *here, iz limit)
 #endif
 
 // Whether posix_spawn can carry out the plan (trispawn): not handing a
-// foreground group the terminal
+// foreground group the terminal, which a fork does (forkspawn), in the
+// executable and the library alike
 static b32 spawnable(SpawnPlan *p)
 {
     return !(p->pgid && p->fg);

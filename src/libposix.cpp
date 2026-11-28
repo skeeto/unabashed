@@ -88,6 +88,10 @@ struct Lib {
     u64        kgrp;      // group signals of the script's own (kill 0)
     u32        ttysig[2]; // INTs and QUITs to every level so far (atomic):
                           // the terminal's, or the script's kill 0
+    i32        sigtty;    // ttyfd for libsignal while the run holds it,
+                          // else -1 (atomic)
+    u64        ttybits;   // the terminal's INTs and QUITs (atomic), for
+                          // the core's pipeline relay (lib_ttybits)
 
     // Stops: a program's stop comes with no exit event, only SIGCHLD.
     // chldwake: a SIGCHLD wakes the run (atomic), the host's forwarded
@@ -111,7 +115,8 @@ struct Lib {
     i32        maxfds;
     DIR       *dir;       // plt_list's, while open
 
-    // Programs, and the process groups they lead (each its own session)
+    // Programs, and the process groups they lead (each its own session;
+    // in terminal mode, the groups of the jobs the core asked for)
     LibKid     kids[MAXKIDS];
     i32        nkids;
     i32        nheld;     // kids held as zombies
@@ -231,6 +236,12 @@ static Str lib_root(Os *)
 static b32 lib_sysroot(Os *)
 {
     return 0;  // Windows only
+}
+
+// The terminal's INTs and QUITs since the last call (libsignal), taken
+static u64 lib_ttybits(Os *os)
+{
+    return __atomic_exchange_n(&((Lib *)os)->ttybits, 0, __ATOMIC_ACQ_REL);
 }
 
 // A foreground wait for a stop begins (+1) or ends (-1): see libwait
@@ -598,9 +609,9 @@ static void countcpu(Lib *l, struct rusage const *ru)
     l->cpu.csys  += tvns(ru->ru_stime);
 }
 
-// Terminal mode: a program that died of the terminal's INT or QUIT,
-// which the kernel sent it as it sent the host, whose forwarder has yet
-// to pass it on. The level waiting for the program acts on such a
+// Terminal mode: a program in the host's group that died of the
+// terminal's INT or QUIT, which the kernel sent it as it sent the host,
+// whose forwarder has yet to pass it on. The level waiting for the program acts on such a
 // signal only if it has it as the program ends (waitdone), as bash,
 // which the kernel signals at once, always has. So the run waits for it
 // a little (but for a cancel): it comes at once from a host that keeps
@@ -610,6 +621,7 @@ static void awaittty(Lib *l, LibKid *k, i32 status)
 {
     i32 i = status==(WSIGNALED|(128+2)) ? 0 : status==(WSIGNALED|(128+3)) ? 1 : -1;
     if (!l->term || i<0) return;
+    if (k->pgid) return;  // a job's group: the terminal's reached it alone
     i64 until = monons() + 250000000;
     while (__atomic_load_n(l->ttysig+i, __ATOMIC_ACQUIRE) == k->ttysig[i]) {
         i64 left = (until - monons() + 999999) / 1000000;
@@ -1096,36 +1108,75 @@ static Io *libwait(Os *os, i64 deadline)
 
 // Signals: ub_signal sets the bits, as the executable's handler does
 
-// In terminal mode the INT, QUIT and TSTP the host forwards are the
-// terminal's, which the kernel sent to its foreground group: the host's,
-// as the run never moves the terminal, and so its programs too. They
-// are group signals, which the core takes next (libsiggroup).
+// In terminal mode libsignal already took the terminal's INT, QUIT
+// and TSTP as group signals, which the core takes next (libsiggroup).
 static u64 libsigpending(Os *os)
 {
     Lib *l = (Lib *)os;
     checkhard(l);
-    u64 bits = plt_sigpending(os);
-    if (l->term) {
-        u64 tty = corebit(SIGINT) | corebit(SIGQUIT) | corebit(SIGTSTP);
-        if (bits & tty) bitsor(&os->grpbits, bits & tty);
-        bits &= ~tty;
-    }
-    return bits;
+    return plt_sigpending(os);
 }
 
-// The group a program leads, should it have one: every program does, a
-// session's leader, but in terminal mode, where only one that made its
-// own leads one. Never the host's.
+// Outside terminal mode: the group a program leads, every program
+// being a session's leader. Never the host's.
 static void killgroup(LibKid *k, i32 sig)
 {
     pid_t pg = (pid_t)k->pid;
     if (pg>1 && pg!=getpgrp()) kill(-pg, sig);
 }
 
+// Terminal mode: whether job group pg still exists, so that its id is
+// not another's by now: its leader is the run's (alive, or a held
+// zombie), or a program of the run, alive, is still in it.
+static b32 groupknown(Lib *l, i64 pg)
+{
+    for (i32 i = 0; i < l->nkids; i++) {
+        LibKid *k = l->kids + i;
+        if (!ours(k) || k->pgid!=pg) continue;
+        if (k->pid == pg) return 1;
+        if (!k->reaped && getpgid((pid_t)k->pid)==(pid_t)pg) return 1;
+    }
+    return 0;
+}
+
+// Terminal mode: is kids[i] the first of the run's in its job group?
+// Then a pass over the programs signals that group for it, once.
+static b32 firstofjob(Lib *l, i32 i)
+{
+    i64 pg = l->kids[i].pgid;
+    for (i32 j = 0; j < i; j++) {
+        if (ours(l->kids+j) && l->kids[j].pgid==pg) return 0;
+    }
+    return 1;
+}
+
+// Terminal mode: sig to kids[i], as a pass over the programs sends it,
+// so that each gets it once: to its job's group (recorded at its
+// start) for the job's first, if that group still exists; to a group
+// it made itself; and else to the program by its pid (in the host's
+// group, in another's, or of a job whose group's id may be reused).
+static void killjob(Lib *l, i32 i, i32 sig)
+{
+    LibKid *k  = l->kids + i;
+    pid_t   pg = (pid_t)k->pgid;
+    pid_t   at = k->reaped ? -1 : getpgid((pid_t)k->pid);
+    b32     reached = 0;
+    if (pg && groupknown(l, pg)) {
+        if (firstofjob(l, i)) kill(-pg, sig);
+        reached = at == pg;
+    }
+    if (at==(pid_t)k->pid && at!=pg && at!=getpgrp()) {
+        kill(-at, sig);  // a group it made
+        reached = 1;
+    }
+    if (!k->reaped && !reached) kill((pid_t)k->pid, sig);
+}
+
 // A group signal the core takes goes to every program the run started,
 // with its group, then to every level (ossignals). In terminal mode the
 // terminal's (and the host's UB_GROUP) reached them already, or never
-// will: only the script's own (kill 0) go to each, by its pid.
+// will: only the script's own (kill 0) go, by pid, to each program
+// still in the host's group, never to a job's group.
 static u64 libsiggroup(Os *os)
 {
     Lib *l    = (Lib *)os;
@@ -1139,6 +1190,8 @@ static u64 libsiggroup(Os *os)
             LibKid *k = l->kids + i;
             if (!ours(k)) continue;
             if (l->term) {
+                if (k->reaped || k->held) continue;
+                if (getpgid((pid_t)k->pid) != getpgrp()) continue;
                 kill((pid_t)k->pid, hsig);
             } else {
                 killgroup(k, hsig);
@@ -1217,10 +1270,32 @@ static i32 libsetpgid(Os *os, i64, i64)
     return E_NOSYS;
 }
 
-static i64 libtcpgrp(Os *os, Handle, i64)
+// In terminal mode, the session's terminal's foreground group, asked
+// (pgid 0) or set: set only to the host's group or to a group the run
+// made, one that a program of its own is in or leads (alive, or a held
+// zombie), so that a job takes the terminal as bash's does. No other
+// terminal's, as libtty.
+static i64 libtcpgrp(Os *os, Handle tty, i64 pgid)
 {
+    Lib *l = (Lib *)os;
+    if (!l->term) {
+        flushw(os);
+        return -E_NOSYS;
+    }
+    if (!sessiontty((i32)tty)) {
+        flushw(os);
+        return -E_NOTTY;
+    }
+    if (!pgid || pgid==getpgrp()) return plt_tcpgrp(os, tty, pgid);
+    for (i32 i = 0; i < l->nkids; i++) {
+        LibKid *k = l->kids + i;
+        if (!ours(k) || k->pgid!=pgid) continue;
+        if (k->pid==pgid || getpgid((pid_t)k->pid)==(pid_t)pgid) {
+            return plt_tcpgrp(os, tty, pgid);
+        }
+    }
     flushw(os);
-    return -E_NOSYS;
+    return -E_PERM;
 }
 
 static i32 libsetrlimit(Os *os, i32, Rlimit)
@@ -1402,8 +1477,9 @@ static void runmain(Os *os, void *arg)
 // WNOWAIT, so the zombies keep the groups' ids for that kill. Each
 // group gets one SIGTERM per stop: not another after a group signal
 // sent it one, as a trap that runs once per TERM (dash's) would run
-// twice. A program that left its group is sent its own, as is each in
-// terminal mode, in the host's group: once, as for a group.
+// twice. A program that left its group is sent its own. In terminal
+// mode each job's group gets one (killjob), and each program in the
+// host's group its own: once, as for a group.
 static void lingerkids(Lib *l)
 {
     if (l->cfg.linger <= 0) return;
@@ -1413,6 +1489,12 @@ static void lingerkids(Lib *l)
     for (i32 i = 0; i < l->nkids; i++) {
         LibKid *k = l->kids + i;
         if (!ours(k)) continue;
+        if (l->term) {
+            if (!k->termed) killjob(l, i, SIGTERM);
+            k->termed = 1;
+            killjob(l, i, SIGCONT);
+            continue;
+        }
         b32 apart = !k->reaped && getpgid((pid_t)k->pid)>0 &&
                     getpgid((pid_t)k->pid)!=(pid_t)k->pid;
         if (!k->termed) killgroup(k, SIGTERM);
@@ -1438,18 +1520,48 @@ static void lingerkids(Lib *l)
 
 // Terminal mode, ended other than by a cancel (exit, end of file, out of
 // memory, a deadlock, a signal's death): the programs still running stay,
-// as bash's would on its terminal. Under +m they are in the host's
-// group, the terminal's in front, so the kernel's SIGHUP takes them as
+// as bash's would on its terminal. A job's group with a stopped program
+// gets SIGHUP and SIGCONT, as the kernel gives a group whose leader's
+// exit orphans it (the host lives on, so it never would). Programs in
+// the host's group, the terminal's in front, get the kernel's SIGHUP as
 // the host exits, but for those that ignore it or left. A shell dead of
 // a HUP (a hangup's, say) was the terminal's controlling process, as
 // bash would be, whose exit the kernel follows with SIGHUP and SIGCONT
-// to the foreground group: those still in it get them now. The held
-// zombies are reaped, as are those exited, and the rest buried, so that
-// no later run signals or waits for them, and the child hook told they
-// are no longer the run's (live 0): their pids may later be another's.
+// to the foreground group: those still in the host's get them now. The
+// held zombies are reaped, as are those exited, and the rest buried, so
+// that no later run signals or waits for them, and the child hook told
+// they are no longer the run's (live 0): their pids may later be
+// another's.
 static void leavekids(Lib *l)
 {
     b32 hup = !l->why && l->status==(WSIGNALED|(128+1));
+    for (i32 i = 0; i < l->nkids; i++) {
+        LibKid *k = l->kids + i;
+        if (k->reaped) continue;
+        siginfo_t si = {};
+        i32 r;
+        do {
+            r = waitid(P_PID, (id_t)k->pid, &si, WSTOPPED|WCONTINUED|WNOHANG);
+        } while (r<0 && errno==EINTR);
+        if (r < 0) {
+            k->stopped = 0;  // ECHILD: gone, so not stopped
+        } else if (si.si_pid == (pid_t)k->pid) {
+            k->stopped = si.si_code==CLD_STOPPED || si.si_code==CLD_TRAPPED;
+        }
+    }
+    for (i32 i = 0; i < l->nkids; i++) {
+        LibKid *k = l->kids + i;
+        if (!ours(k) || !k->pgid || !firstofjob(l, i)) continue;
+        b32 stopped = 0;
+        for (i32 j = i; j < l->nkids; j++) {
+            LibKid *m = l->kids + j;
+            stopped |= !m->reaped && m->stopped && m->pgid==k->pgid;
+        }
+        if (stopped && groupknown(l, k->pgid)) {
+            kill(-(pid_t)k->pgid, SIGHUP);
+            kill(-(pid_t)k->pgid, SIGCONT);
+        }
+    }
     for (i32 i = 0; i < l->nkids; i++) {
         LibKid *k = l->kids + i;
         release(l, k);
@@ -1524,6 +1636,8 @@ static i32 termsetup(Lib *l, ub_cmd const *cmd)
     pthread_sigmask(SIG_BLOCK, &tty, l->masked ? 0 : &l->mask);
     l->masked = 1;
     watchchld(l, 1);
+    __atomic_store_n(&l->ttybits, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&l->sigtty, fd, __ATOMIC_RELEASE);  // last (libsignal)
     return 0;
 }
 
@@ -1572,12 +1686,16 @@ static void teardown(Lib *l)
     traceleave(l);  // what is open now ends only with its program
     if (leave) leavekids(l);
 
-    // Every program, with whatever it started in its session (or in a
-    // group it made, in terminal mode), while the held zombies keep
-    // their groups' ids ours; then those reaped
+    // Every program, with whatever it started in its session (in
+    // terminal mode, in its job's group or one it made: killjob), while
+    // the held zombies keep their groups' ids ours; then those reaped
     for (i32 i = 0; i < l->nkids; i++) {
         LibKid *k = l->kids + i;
         if (!ours(k)) continue;
+        if (l->term) {
+            killjob(l, i, SIGKILL);  // a job whose leader was released too
+            continue;
+        }
         killgroup(k, SIGKILL);
         if (!k->reaped) kill((pid_t)k->pid, SIGKILL);
     }
@@ -1646,6 +1764,8 @@ static void teardown(Lib *l)
         l->masked = 0;
     }
     if (l->term) {
+        __atomic_store_n(&l->sigtty, -1, __ATOMIC_RELEASE);
+        __atomic_store_n(&l->ttybits, 0, __ATOMIC_RELAXED);
         watchchld(l, 0);
         l->term = 0;
         __atomic_store_n(&termclaim, 0, __ATOMIC_RELEASE);
@@ -1786,6 +1906,7 @@ static Lib *libnew(ub_config const *c)
     } else if (l->memlimit < 0) {
         l->memlimit = -1;
     }
+    l->sigtty = -1;  // no terminal (libsignal)
     l->maxfds = l->cfg.fds;
     if (l->maxfds <= 0) {
         struct rlimit rl;
@@ -1861,9 +1982,26 @@ static i32 libsignal(Lib *l, i32 sig)
         return 0;
     }
     if (sig==SIGHUP && hupdup(l)) return 0;
-    u64 volatile *bits = sig&UB_GROUP ? &l->os.grpbits : &l->os.sigbits;
+    u64 volatile *bits  = sig&UB_GROUP ? &l->os.grpbits : &l->os.sigbits;
+    b32           count = 1;
+    i32           tty   = __atomic_load_n(&l->sigtty, __ATOMIC_ACQUIRE);
+    if (tty>=0 && (sig==SIGINT || sig==SIGQUIT || sig==SIGTSTP)) {
+        // Terminal mode: a plain INT, QUIT or TSTP is the terminal's
+        // while the host's group holds it, which the kernel sent to the
+        // programs in that group too: a group signal (libsiggroup).
+        // Otherwise a job's group holds the terminal, which had the
+        // terminal's, and this one is the shell's own.
+        i32   saved = errno;
+        pid_t fg    = tcgetpgrp(tty);
+        errno = saved;
+        count = fg<0 || fg==getpgrp();
+        bits  = count ? &l->os.grpbits : &l->os.sigbits;
+        if (count && sig!=SIGTSTP) {
+            __atomic_or_fetch(&l->ttybits, (u64)1<<(c-1), __ATOMIC_RELEASE);
+        }
+    }
     bitsor(bits, (u64)1<<(c-1));
-    if (c==2 || c==3) __atomic_add_fetch(l->ttysig+(c-2), 1, __ATOMIC_RELEASE);
+    if (count && (c==2 || c==3)) __atomic_add_fetch(l->ttysig+(c-2), 1, __ATOMIC_RELEASE);
     wakeup(l);
     return 0;
 }

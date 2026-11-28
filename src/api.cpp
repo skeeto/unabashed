@@ -581,6 +581,8 @@ static void    os_racy(Os *);
 // lib_term says whether the run uses its host's terminal (UB_TERMINAL).
 // lib_stopwait counts the foreground waits for a stop in progress (delta
 // +1 as one begins, -1 as it ends), which poll for stops meanwhile.
+// lib_ttybits takes the terminal's INTs and QUITs that came while the
+// host's group held the terminal (a mask, in core numbering).
 // lib_exitwanted says whether the host wants lib_exit's call, the run's
 // state as it ends (status as sh_main returns it; pwd and cwd empty for
 // none; env unknown when !envok). lib_exitbase records the exports the
@@ -591,6 +593,7 @@ static Str     lib_root(Os *);
 static b32     lib_sysroot(Os *);
 static b32     lib_term(Os *);
 static void    lib_stopwait(Os *, i32 delta);
+static u64     lib_ttybits(Os *);
 static b32     lib_exitwanted(Os *);
 static void    lib_exitbase(Os *, Arena *, Slice<Str> env, b32 ok);
 static void    lib_exit(Os *, Arena, i32 status, Str pwd, Str cwd, Slice<Str> env, b32 envok);
