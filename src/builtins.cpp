@@ -2,6 +2,7 @@
 // This is free and unencumbered software released into the public domain.
 
 static void histoption(Shell *, i32 opt, b32 on);  // history.cpp
+static void histsave(Shell *);                     // history.cpp
 static b32  exitwarning(Shell *);                  // jobs.cpp
 
 static Str helpsynopsis(Shell *, Str name);  // help.cpp
@@ -4473,6 +4474,8 @@ static i32 b_exec(Shell *sh, Str *args, iz nargs, Arena scratch)
     } else {
         if (!found.data) found = name;
         tried = 1;
+        // As bash, once the name is found, whatever then fails
+        if (sh->interactive && !sh->subshell) histsave(sh);
         // As bash, but not in a ( )'s child, which counts as a level
         if (!clear && !sh->inplace.paren) env = lowershlvl(sh, &scratch, env, 0);
         Str  full = absolute(sh, &scratch, found);

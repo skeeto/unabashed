@@ -1792,13 +1792,14 @@ static i32 histcreate(Shell *sh, Str file, Arena scratch)
     return 0;
 }
 
-// At exit with history on: this session's entries go to the end of the
-// file, or the whole list replaces it when some of those are already
-// gone from the list. Then HISTFILESIZE cuts it.
-static void histexit(Shell *sh)
+// This session's entries go to the end of the file, or the whole list
+// replaces it when some of those are already gone from the list. Then
+// HISTFILESIZE cuts it. As bash's maybe_save_shell_history, whether
+// history is on or not: exec saves this way.
+static void histsave(Shell *sh)
 {
     Hist *h = &sh->hist;
-    if (!sh->opt[O_HISTORY] || h->session<=0) return;
+    if (h->session <= 0) return;
     Arena a    = *scratchat(sh, sh->capdepth+1);
     Str   file = getplain(sh, &a, "HISTFILE").value;
     if (!file.len) return;
@@ -1813,6 +1814,12 @@ static void histexit(Shell *sh)
     }
     h->session = 0;
     histfilesize(sh);
+}
+
+// At exit with history on.
+static void histexit(Shell *sh)
+{
+    if (sh->opt[O_HISTORY]) histsave(sh);
 }
 
 // Native mode, as busybox ash: each command goes to the end of HISTFILE

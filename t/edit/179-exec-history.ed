@@ -1,0 +1,10 @@
+# An interactive exec saves the history before the program starts, as
+# bash's maybe_save_shell_history; the program's status is the shell's
+# (pty only: the wait line)
+size 24 60
+rc PS1='$ '
+rc HISTFILE=~/hist
+keys echo one\r
+keys exec /bin/sh -c 'exit 3'\r
+wait
+after cat ~/hist

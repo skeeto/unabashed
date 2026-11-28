@@ -1,0 +1,10 @@
+== snap 1
+$ echo one
+one
+$ exec /bin/sh -c 'exit 3'
+
+@ 3,0
+== exited: status 3
+== after cat ~/hist
+echo one
+exec /bin/sh -c 'exit 3'
