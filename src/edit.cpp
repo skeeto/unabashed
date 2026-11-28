@@ -3749,6 +3749,7 @@ static void ededitexec(Editor *ed, Shell *sh, b32 vi = 0, u8 key = 0)
     Arena a      = *scratchat(sh, depth);
     i32   line   = sh->line;
     b32   lexeof = sh->lexeof;
+    i64   exitwarned = sh->exitwarned;  // exitwarning's builtins
     sh->evaldepth++;
     Str cmd = !vi ? Str("fc -e \"${VISUAL:-${EDITOR:-emacs}}\"")
             : sh->opt[O_POSIX] ? Str("fc -e vi")
@@ -3766,6 +3767,7 @@ static void ededitexec(Editor *ed, Shell *sh, b32 vi = 0, u8 key = 0)
     sh->capdepth = depth - 1;
     sh->line     = line;
     sh->lexeof   = lexeof;
+    sh->exitwarned = exitwarned;
 
     // The program may have resized the terminal
     ed->paste    = bracket;
@@ -3847,6 +3849,7 @@ static void edshellcmd(Editor *ed, Shell *sh, Str cmd)
     edshellmode(ed, sh);
     i32 line   = sh->line;
     b32 lexeof = sh->lexeof;
+    i64 exitwarned = sh->exitwarned;  // exitwarning's builtins
     sh->evaldepth++;
     ed->shellcmd = 1;  // an escape still unsets the variables (editline)
     HistEnt *at = edhistmark(ed, sh);
@@ -3856,6 +3859,7 @@ static void edshellcmd(Editor *ed, Shell *sh, Str cmd)
     sh->evaldepth--;
     sh->line   = line;
     sh->lexeof = lexeof;
+    sh->exitwarned = exitwarned;
     edraw(ed, sh);
 
     Got g = getplain(sh, &a, names[0]);
@@ -6661,6 +6665,7 @@ static i32 editline(Shell *sh, Str prompt, Buf *out, EdRead *opts)
     escenter(sh, &e);
     i32 line   = sh->line;
     b32 lexeof = sh->lexeof;
+    i64 exitwarned = sh->exitwarned;  // exitwarning's builtins
     if (!jmpset(e.jmp)) {
         i32 r = edline(sh, ed, prompt, out, opts, isread, fin, ferr);
         escleave(sh, &e);
@@ -6671,6 +6676,7 @@ static i32 editline(Shell *sh, Str prompt, Buf *out, EdRead *opts)
     sh->flow   = FLOW_NONE;
     sh->line   = line;
     sh->lexeof = lexeof;
+    sh->exitwarned = exitwarned;
     if (ed->shellcmd) {
         // As bash's unwinding: bind -x's variables go
         ed->shellcmd = 0;

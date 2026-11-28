@@ -4426,6 +4426,9 @@ static b32 simpleprep(Shell *sh, Node *n, Arena *a, Str *last, Str *who, Temps *
         bi       = findbuiltin(sh, name);
         special  = 0;
     }
+    // bash's last_shell_builtin, for exitwarning: where bash's parent
+    // runs the command, the one now running becomes the last
+    if (!forked) sh->exitwarned = (sh->exitwarned & 1) << 1;
 
     if constexpr (LIBMODE) {
         if (lib_tracing(sh->os)) {

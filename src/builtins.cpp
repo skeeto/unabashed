@@ -316,12 +316,10 @@ static void logoutfiles(Shell *, Arena);  // unabashed.cpp
 static i32  editline(Shell *, Str prompt, Buf *out, EdRead *);  // edit.cpp
 static void sigsend(Shell *, Sigproc *, i32);  // trap.cpp
 
-static i32 b_exit(Shell *sh, Str *args, iz nargs, Arena scratch)
+// exit and logout, as bash's exit_or_logout
+static i32 exitorlogout(Shell *sh, Str *args, iz nargs, Arena scratch)
 {
-    if (sh->interactive && !sh->subshell) {
-        fdwrite(sh, 2, sh->login ? Str("logout\n") : "exit\n");
-        if (exitwarning(sh)) return 1;
-    }
+    if (sh->interactive && !sh->subshell && exitwarning(sh)) return 1;
     // In a trap action, the status from before the action (POSIX)
     i32 status = sh->intrap ? sh->trapstatus : sh->status;
     iz  i = skipdashdash(args, nargs, 1);
@@ -350,14 +348,22 @@ static i32 b_exit(Shell *sh, Str *args, iz nargs, Arena scratch)
     escape(sh, ESC_EXIT);
 }
 
-// logout: exit, in a login shell only
+static i32 b_exit(Shell *sh, Str *args, iz nargs, Arena scratch)
+{
+    if (sh->interactive && !sh->subshell) {
+        fdwrite(sh, 2, sh->login ? Str("logout\n") : "exit\n");
+    }
+    return exitorlogout(sh, args, nargs, scratch);
+}
+
+// logout: exit, in a login shell only, and unannounced
 static i32 b_logout(Shell *sh, Str *args, iz nargs, Arena scratch)
 {
     if (!sh->login) {
         builtinerror(sh, scratch, "logout", "not login shell: use `exit'");
         return 1;
     }
-    return b_exit(sh, args, nargs, scratch);
+    return exitorlogout(sh, args, nargs, scratch);
 }
 
 // Element i of an indexed (or dynamic) array variable, or null.
@@ -5491,6 +5497,8 @@ static Str bltidname(i32 id)
 static i32 runbuiltin(Shell *sh, Builtin *b, Str *args, iz nargs, Arena scratch)
 {
     sh->bltlast = (i32)(b - builtins) + 1;
+    b32 exits = b->fn==b_jobs || b->fn==b_exit || b->fn==b_logout;
+    sh->exitwarned = (sh->exitwarned & 2) | exits;  // see exitwarning
     if (nargs>1 && args[1]=="--help" && !(b->flags & B_NOHELP)) {
         return builtinhelp(sh, args[0], scratch);
     }

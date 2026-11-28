@@ -1291,6 +1291,7 @@ static void promptcommand(Shell *sh)
     i32   status = sh->status;  // $? too, unlike eval
     i32   line   = sh->line;
     b32   lexeof = sh->lexeof;
+    i64   exitwarned = sh->exitwarned;  // exitwarning's builtins
     AList cmds   = {};
     if (v->attrs & V_ARRAY) {
         cmds = alist(&a, v->arr, 0);
@@ -1311,6 +1312,7 @@ static void promptcommand(Shell *sh)
     sh->status   = status;
     sh->line     = line;
     sh->lexeof   = lexeof;
+    sh->exitwarned = exitwarned;
     bindlastarg(sh, a, last);
 }
 
@@ -1471,6 +1473,7 @@ static b32 fillstdin(void *ctx, Lexer *L)
             }
         }
         fdwrite(sh, 2, concat(&a, word, "\n"));
+        sh->exitwarned = (sh->exitwarned & 1)<<1 | 1;  // as bash's exit
         if (exitwarning(sh)) {
             L->newunit = 1;
             continue;

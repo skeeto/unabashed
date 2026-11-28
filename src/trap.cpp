@@ -353,6 +353,7 @@ static i32 runtrap(Shell *sh, i32 idx)
     i32   status   = sh->status;
     i32   line     = sh->line;
     b32   lexeof   = sh->lexeof;  // bash saves its parser state
+    i64   exitwarned = sh->exitwarned;  // exitwarning's builtins
     // BASH_COMMAND once its node was freed: the store copy may be
     // replaced while the action runs (keepcmdtext)
     CmdSave cmdsave = savecmd(sh, &a);
@@ -388,6 +389,7 @@ static i32 runtrap(Shell *sh, i32 idx)
     escrestore(sh, &e);
     sh->line    = line;
     sh->lexeof  = lexeof;
+    sh->exitwarned = exitwarned;
     // An abandoned action's stays, as in bash
     b32 ends = !escaped && trapsigdone(sh, a, trapsig);
     restorecmd(sh, cmdsave);

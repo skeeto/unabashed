@@ -1,0 +1,15 @@
+# Asked to exit with a stopped job, the shell warns and stays; jobs
+# then exit leaves at once, as bash's exit_or_logout, and the stopped
+# job is ended (pty only: the wait line)
+size 24 60
+rc PS1='$ '
+keys sleep 30\r
+pause 300
+keys \C-z
+pause 300
+keys exit\r
+pause 300
+keys jobs\r
+pause 300
+keys exit\r
+wait

@@ -23,6 +23,7 @@
 t/exec/905-stopped-jobs.sh          stopped jobs (times out: nothing stops)
 t/exec/906-stopped-pipelines.sh     stopped pipelines
 t/exec/909-interactive-jobs.sh      interactive job reports need a terminal
+t/exec/1202-exit-warning.sh         interactive job control needs a terminal
 t/exec/944-stopped-shell-stages.sh  shell code stopped with its job
 t/win32/008-interactive.sh          Ctrl-C to an interactive shell's prompt
 t/win32/019-interactive-jobs.sh     interactive job control on a console

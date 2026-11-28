@@ -2260,12 +2260,13 @@ static i32 fgstopped(Shell *sh, Arena scratch, Handle proc, i64 pid, i32 sig)
 }
 
 // Asked to exit, an interactive shell with stopped jobs (or running
-// ones, under checkjobs) says so and stays: true then. An exit right
-// after goes ahead.
+// ones, under checkjobs) says so and stays: true then. As bash's
+// exit_or_logout, it goes ahead right after jobs, exit or logout
+// (exitwarned's last bit), and checkjobs lists the jobs on stdout.
 static b32 exitwarning(Shell *sh)
 {
-    if (!sh->interactive || sh->subshell || !sh->jobctl) return 0;
-    if (sh->exitwarned && sh->cmdnumber-sh->exitwarned<=1) return 0;
+    if (!sh->interactive || sh->subshell) return 0;
+    if (sh->exitwarned & 2) return 0;
     polljobs(sh);
     b32 stopped = 0, running = 0;
     for (Job *j = sh->jobs; j && ownjob(sh, j); j = j->next) {
@@ -2281,6 +2282,18 @@ static b32 exitwarning(Shell *sh)
     if (!msg.len) return 0;
     flushbout(sh);
     fdwrite(sh, 2, msg);
-    sh->exitwarned = sh->cmdnumber;
+    if (sh->shopt[S_CHECKJOBS]) {
+        Arena a = *scratchat(sh, sh->capdepth+1);
+        Job  *list[256];
+        i32   n = 0;
+        for (Job *j = sh->jobs; j && n<countof(list); j = j->next) list[n++] = j;
+        Buf b(&a, (iz)1<<12);
+        for (i32 k = n-1; k >= 0; k--) {
+            print(&b, jobline(sh, &a, list[k], 0));
+            if (ownjob(sh, list[k])) list[k]->notified = 1;
+        }
+        fdwrite(sh, 1, finish(&b));
+    }
+    sh->exitwarned = 3;  // then exit, logout or end of input goes ahead
     return 1;
 }

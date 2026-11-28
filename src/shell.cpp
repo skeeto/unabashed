@@ -962,7 +962,7 @@ struct Shell {
                            // its stop is reported (Sched.stopproc)
     b32      gated;        // a grouped pipeline is starting: its shell
     OsPipe   gate;         // stages wait for gate.w to close (closegate)
-    i64      exitwarned;   // cmdnumber when exit warned of stopped jobs
+    i64      exitwarned;   // bash's this (1) and last (2) builtins: jobs, exit or logout
     b32      bifatal;      // the builtin's error ends a POSIX shell, if
                            // the builtin is special (usage, identifier)
     b32      bijump;       // and ends it even in a condition, as bash's

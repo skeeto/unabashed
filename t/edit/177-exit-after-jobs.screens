@@ -1,0 +1,14 @@
+== snap 1
+$ sleep 30
+^Z
+[1]+  Stopped                    sleep 30
+$ exit
+exit
+There are stopped jobs.
+$ jobs
+[1]+  Stopped                    sleep 30
+$ exit
+exit
+
+@ 10,0
+== exited: status 0
