@@ -659,19 +659,28 @@ static b32 ossignals(Sched *s)
     } else if (own && s->top) {
         // interrupting a wait builtin, or ending a read; one that kills
         // the level ends whatever it waits for (its program runs on)
+        // As sigsend, an untrapped one that does nothing is dropped and
+        // interrupts no wait or read builtin, only the editor's read,
+        // which any signal ends (a resize)
         Sigproc *p  = s->top;
         Shell   *sh = p->sh;
         b32 dies = 0;
+        b32 any  = p->task && p->task->anysig;
         for (u64 m = own; m && sh->sig==p; m &= m-1) {
             i32 sig = __builtin_ctzll(m) + 1;
-            dies |= !trapignored(sh, sig) && !trapset(sh, sig) && !signoop(sh, sig);
+            if (trapset(sh, sig)) continue;
+            if (trapignored(sh, sig) || signoop(sh, sig)) {
+                own &= ~sigbit(sig);
+            } else {
+                dies = 1;
+            }
         }
         if ((own & sigbit(1)) && (sh->sig!=p ? p->hupdie : hupdies(sh))) {
             hangupinner(s, p, hangupnow(sh));
             dies = 1;
         }
         p->pending |= own;
-        if (p->task) taskinterrupt(s, p->task, dies);
+        if (p->task && (own || any)) taskinterrupt(s, p->task, dies);
     }
     b32 levels = 0;
     for (LevelSig m; (m = os_levelsig(s->os)).sig;) {
