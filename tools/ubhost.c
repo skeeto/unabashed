@@ -177,6 +177,9 @@ int main(int argc, char **argv)
     if (argc>1 && !strcmp(argv[1], "--tcgrab")) {
         return tcgrab();
     }
+    if (argc>1 && !strcmp(argv[1], "--tcfront")) {
+        return tcfront(argc>2 ? atoi(argv[2]) : 0);
+    }
     if (argc>1 && !strcmp(argv[1], "--pgsleep")) {
         return pgsleep();
     }

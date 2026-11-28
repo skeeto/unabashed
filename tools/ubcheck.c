@@ -25,7 +25,9 @@
 #include <sys/prctl.h>
 #endif
 #if __APPLE__
+#include <libproc.h>
 #include <mach/mach.h>
+#include <mach/mach_time.h>
 #include <mach/mach_vm.h>
 #endif
 
@@ -845,13 +847,22 @@ static int checkconcurrent(int threads, int reps)
 // run alone: no warm-up, no marker, and its end is the child's "E". The
 // child then checks only what a dead terminal leaves to check: the
 // status, the files, the programs, the dispositions and mask.
-enum { T_EXPECT = 1, T_WRITE, T_DELAY, T_RESIZE, T_CANCEL, T_GROUPINT, T_HANGUP, T_TSTP };
-enum { NSTEPS = 10 };
+//
+// T_EXPECT with n fails unless its output comes within n ms (scaled
+// under ASan), rather than 5 s. T_IDLE n samples the child's wakeups and
+// CPU time before and after n ms, which must stay within the case's
+// maxwake and maxcpu.
+enum {
+    T_EXPECT = 1, T_WRITE, T_DELAY, T_RESIZE, T_CANCEL, T_GROUPINT, T_HANGUP,
+    T_TSTP, T_IDLE
+};
+enum { NSTEPS = 16 };
 
 typedef struct {
     int         op;     // T_*
     char const *s;      // T_EXPECT: output to wait for; T_WRITE: keys
-    int         n;      // T_DELAY: ms; T_RESIZE: rows*1000 + cols
+    int         n;      // T_EXPECT: deadline ms, or 0; T_DELAY, T_IDLE: ms;
+                        // T_RESIZE: rows*1000 + cols
 } Step;
 
 typedef struct {
@@ -865,7 +876,7 @@ typedef struct {
     int64_t     pid;      // ub_cmd.pid; 0: the child's own
     ptrdiff_t   memlimit;
     int         busy;     // a second run tried meanwhile gets -UB_EBUSY
-    int         nosig;    // the host must not get this signal meanwhile
+    unsigned    nosig;    // the host must not get these signals (bits 1<<sig)
     tcflag_t    keep;     // c_lflag bits a program clears and the run keeps
                           // (restored afterwards by the check)
     int         other;    // fd 5 in the run: another pty, not the session's,
@@ -885,6 +896,11 @@ typedef struct {
     char const *again;    // bash -c this next, on the same handle, with
                           // no terminal (std the null device), status 0
     int         nochld;   // the host does not forward SIGCHLD
+    int         outlive;  // the script writes "L pid" (must outlive the run)
+                          // and "G pid" (must not) lines to $UBF; the check
+                          // polls them for 1 s, then kills the L ones
+    int         maxwake;  // T_IDLE's limits: wakeups (default 1)
+    int         maxcpu;   // and CPU ms (default 5)
 } TermCase;
 
 static char const termmark[] = "@@ubcheck run end@@";  // on a line of its own
@@ -914,7 +930,7 @@ static TermCase const termcases[] = {
     {"terminal: editor keys", 0, 130, "aXb", 0,
      {{T_EXPECT, "P> "}, {T_WRITE, "echo ab\x02X\r"}, {T_EXPECT, "aXb"},
       {T_EXPECT, "P> "}, {T_WRITE, "echo zz\x03"}, {T_EXPECT, "P> "},
-      {T_WRITE, "exit\r"}}, .nosig = SIGINT},  // 130: $? after the ^C
+      {T_WRITE, "exit\r"}}, .nosig = 1<<SIGINT},  // 130: $? after the ^C
     // Given back: the mode the run began with after a cancel, the run's
     // own change undone otherwise, a program's kept
     {"terminal: cancel at the prompt", 0, -UB_ECANCELED, 0, 0,
@@ -943,7 +959,7 @@ static TermCase const termcases[] = {
     {"terminal: ^C to a subshell", "( sh -c 'echo go; sleep 2'; echo sub ); echo top",
      UB_SIGNALED|130, 0, "sub", {{T_EXPECT, "go"}, {T_DELAY, 0, 100}, {T_WRITE, "\x03"}}},
     {"terminal: kill 0","sleep 9 & kill 0; sleep 1; echo no", UB_SIGNALED|143, 0, "no",
-     .nosig = SIGTERM},
+     .nosig = 1<<SIGTERM},
     // The host forwards SIGCHLD: only a wake, as above
     {"terminal: SIGCHLD forwarded",
      "n=0; trap 'n=$((n+1))' CHLD; sleep 0.1 & sleep 0.1 & wait; sleep 0.2;"
@@ -966,7 +982,7 @@ static TermCase const termcases[] = {
      "trap 'echo shellint' INT; sh -c 'trap \"echo progint\" INT; echo go; sleep 0.5';"
      " read -t 2 x; echo \"r=$?\"", 0, "go\r\nshellint\r\nr=142", "progint",
      {{T_EXPECT, "go"}, {T_DELAY, 0, 200}, {T_GROUPINT}, {T_DELAY, 0, 1000}, {T_GROUPINT}},
-     .nosig = SIGINT},
+     .nosig = 1<<SIGINT},
     // A program that did job control, dead with the terminal in its group
     {"terminal: taken and given back", "\"$UBCHECK\" --tcgrab; echo \"after $?\"", 0,
      "after 137"},
@@ -1042,6 +1058,21 @@ static TermCase const termcases[] = {
       {T_WRITE, "sh -c 'trap \"echo term >>$UBF\" TERM; while :; do sleep 0.1; done' &\r"},
       {T_EXPECT, "P> "}, {T_DELAY, 0, 200}, {T_WRITE, "kill 0\r"}, {T_EXPECT, "P> "},
       {T_DELAY, 0, 300}, {T_CANCEL}}, .linger = 400, .ubf = "term\n", .ubfonce = 1},
+    // The terminal's ^C gives the prompt back at once
+    {"terminal: ^C, the prompt back", 0, 130, 0, 0,
+     {{T_EXPECT, "P> "}, {T_WRITE, "sleep 5\r"}, {T_DELAY, 0, 200}, {T_WRITE, "\x03"},
+      {T_EXPECT, "P> ", 150}, {T_WRITE, "exit\r"}}},
+    // A program's group holds the terminal while in front
+    {"terminal: a program in front", "cd \"$T\"; ln -sf \"$UBCHECK\" ubtc; ./ubtc --tcfront",
+     0, "front"},
+    // A disowned program outlives the run; one that ended is gone
+    {"terminal: a disowned program outlives the run",
+     "sleep 30 & disown; echo \"L $!\" >>$UBF; sleep 0 & echo \"G $!\" >>$UBF; wait $!",
+     0, .outlive = 1},
+    // A run idle at its prompt, with a job running, wakes for nothing
+    {"terminal: idle with a job", 0, 0, 0, 0,
+     {{T_EXPECT, "P> "}, {T_WRITE, "sleep 30 &\r"}, {T_EXPECT, "P> "}, {T_DELAY, 0, 300},
+      {T_IDLE, 0, 3000}, {T_WRITE, "kill %1; exit 0\r"}}},
 };
 
 // The child's side
@@ -1186,6 +1217,80 @@ static int leftover(TermCase const *c, int base, char *why, size_t len)
     return ok;
 }
 
+// The first signal in mask the forwarder got since the counts in was
+// taken, or 0
+static int gotsig(unsigned mask, long const *was)
+{
+    for (int sig = 1; sig < 32; sig++) {
+        if ((mask>>sig & 1) && __atomic_load_n(termsigs+sig, __ATOMIC_RELAXED)!=was[sig]) {
+            return sig;
+        }
+    }
+    return 0;
+}
+
+// An outlive case's $UBF: each "L pid" must keep running for 1 s after
+// the run, and each "G pid" must be gone by then. Only the host's own
+// children are taken (running: an unreaped child of this process), so
+// a stale or reused pid is never signalled. The L ones are then ended,
+// and the pids leave kids, for leftover and kidsgone.
+static int outlived(int base, char *why, size_t len)
+{
+    char buf[4096];
+    int  fd = open(ubfpath, O_RDONLY|O_CLOEXEC);
+    ssize_t n = fd<0 ? 0 : read(fd, buf, sizeof(buf)-1);
+    if (fd >= 0) close(fd);
+    buf[n<0 ? 0 : n] = 0;
+    unlink(ubfpath);
+    long pids[32];
+    char kinds[32];
+    int  npids = 0;
+    for (char *p = buf; *p && npids<32;) {
+        char k;
+        long pid;
+        int  used = 0;
+        if (sscanf(p, "%c %ld%n", &k, &pid, &used)==2 && (k=='L' || k=='G')) {
+            kinds[npids] = k;
+            pids[npids++] = pid;
+        }
+        char *nl = strchr(p, '\n');
+        if (!nl) break;
+        p = nl + 1;
+    }
+    int ok = npids > 0;
+    if (!ok) snprintf(why, len, "no pids in $UBF");
+    for (int i = 0; ok && i < npids; i++) {
+        if (kinds[i]=='L' && !running(pids[i])) {
+            snprintf(why, len, "pid %ld did not outlive the run", pids[i]);
+            ok = 0;
+        }
+    }
+    for (double until = nowsec()+1; ok && nowsec()<until;) {
+        for (int i = 0; ok && i < npids; i++) {
+            if (kinds[i]=='L' && !running(pids[i])) {
+                snprintf(why, len, "pid %ld ended within 1 s", pids[i]);
+                ok = 0;
+            }
+        }
+        usleep(10000);
+    }
+    for (int i = 0; ok && i < npids; i++) {
+        if (kinds[i]=='G' && running(pids[i])) {
+            snprintf(why, len, "pid %ld still running", pids[i]);
+            ok = 0;
+        }
+    }
+    for (int i = 0; i < npids; i++) {
+        if (running(pids[i])) endkid(pids[i]);
+        int k = base;
+        for (int j = base; j < nkids; j++) {
+            if (kids[j] != pids[i]) kids[k++] = kids[j];
+        }
+        nkids = k;
+    }
+    return ok;
+}
+
 //  holds what the case says, once if it says so
 static int ubfholds(TermCase const *c, char const *path, char *why, size_t len)
 {
@@ -1236,13 +1341,16 @@ static int termrun(TermCase const *c, char const *const *env, char *why, size_t 
         cmd.fds  = other;
     }
 
-    if (c->ubf) unlink(ubfpath);
+    if (c->ubf || c->outlive) unlink(ubfpath);
     int base = nkids;
     struct winsize ws = {24, 80, 0, 0};
     ioctl(0, TIOCSWINSZ, &ws);  // as the check made it: a resize to come is one
     struct termios start;
     tcgetattr(0, &start);
-    long sigs = __atomic_load_n(termsigs+c->nosig, __ATOMIC_RELAXED);
+    long sigs[32];
+    for (int sig = 0; sig < 32; sig++) {
+        sigs[sig] = __atomic_load_n(termsigs+sig, __ATOMIC_RELAXED);
+    }
     termsay("C\n");
     char go;
     if (read(4, &go, 1)!=1 || go!='g') _exit(96);
@@ -1290,8 +1398,13 @@ static int termrun(TermCase const *c, char const *const *env, char *why, size_t 
         if (dprintf(1, "\n%s\n", termmark) < 0) _exit(95);
     }
 
-    char lwhy[512] = "";
+    char lwhy[512] = "", owhy[512] = "";
+    int  ook = !c->outlive || outlived(base, owhy, sizeof(owhy));
     int  lok = leftover(c, base, lwhy, sizeof(lwhy));
+    if (!ook) {
+        snprintf(lwhy, sizeof(lwhy), "%s", owhy);
+        lok = 0;
+    }
     lok = lok && (!c->ubf || ubfholds(c, ubfpath, lwhy, sizeof(lwhy)));
     int ok = 1;
     struct termios now = start;
@@ -1305,8 +1418,8 @@ static int termrun(TermCase const *c, char const *const *env, char *why, size_t 
     } else if (c->busy && busyret!=-UB_EBUSY) {
         snprintf(why, len, "a second run returned %d", busyret);
         ok = 0;
-    } else if (c->nosig && __atomic_load_n(termsigs+c->nosig, __ATOMIC_RELAXED)!=sigs) {
-        snprintf(why, len, "the host got signal %d", c->nosig);
+    } else if (gotsig(c->nosig, sigs)) {
+        snprintf(why, len, "the host got signal %d", gotsig(c->nosig, sigs));
         ok = 0;
     } else if (c->keep && (now.c_lflag & c->keep)) {
         snprintf(why, len, "the program's mode was undone");
@@ -1406,6 +1519,23 @@ static int tcgrab(void)
     if (tcsetpgrp(0, getpgrp())) return 1;
     raise(SIGKILL);
     return 2;
+}
+
+// ubhost --tcfront [MS]: "front" if its group holds the terminal on fd
+// 0, else "back"; for MS ms more, each change
+static int tcfront(int ms)
+{
+    int was = -1;
+    for (double until = nowsec() + ms/1000.0;;) {
+        int front = tcgetpgrp(0) == getpgrp();
+        if (front != was) {
+            printf("%s\n", front ? "front" : "back");
+            fflush(stdout);
+            was = front;
+        }
+        if (nowsec() >= until) return 0;
+        usleep(20000);
+    }
 }
 
 // ubhost --pgsleep: a program in a group it made, with a child there,
@@ -1543,6 +1673,55 @@ static int termchild(char *argv0, int idx, int quick)
 
 // The check's side
 
+// A process's wakeups and CPU time so far, for T_IDLE: on Linux, its
+// threads' context switches, voluntary and not, and their time on CPU
+// (schedstat); on macOS its interrupt and package-idle wakeups and its
+// user and system time. wakes is -1 if it can't be read.
+typedef struct {
+    long    wakes;
+    int64_t cpuns;
+} Idle;
+
+static Idle idlesample(pid_t pid)
+{
+    Idle r = {-1, 0};
+    #if __linux__
+    char path[64];
+    snprintf(path, sizeof(path), "/proc/%ld/task", (long)pid);
+    DIR *d = opendir(path);
+    if (!d) return r;
+    r.wakes = 0;
+    for (struct dirent *e; (e = readdir(d));) {
+        if (e->d_name[0] == '.') continue;
+        char p[300], line[256];
+        snprintf(p, sizeof(p), "/proc/%ld/task/%s/status", (long)pid, e->d_name);
+        FILE *f = fopen(p, "r");
+        while (f && fgets(line, sizeof(line), f)) {
+            long v;
+            if (sscanf(line, "voluntary_ctxt_switches: %ld", &v)==1 ||
+                sscanf(line, "nonvoluntary_ctxt_switches: %ld", &v)==1) {
+                r.wakes += v;
+            }
+        }
+        if (f) fclose(f);
+        snprintf(p, sizeof(p), "/proc/%ld/task/%s/schedstat", (long)pid, e->d_name);
+        f = fopen(p, "r");
+        long long ns = 0;
+        if (f && fscanf(f, "%lld", &ns)==1) r.cpuns += ns;
+        if (f) fclose(f);
+    }
+    closedir(d);
+    #elif __APPLE__
+    struct rusage_info_v2 ri;
+    if (proc_pid_rusage(pid, RUSAGE_INFO_V2, (rusage_info_t *)&ri)) return r;
+    mach_timebase_info_data_t tb;
+    mach_timebase_info(&tb);
+    r.wakes = (long)(ri.ri_interrupt_wkups + ri.ri_pkg_idle_wkups);
+    r.cpuns = (int64_t)((ri.ri_user_time + ri.ri_system_time) * tb.numer / tb.denom);
+    #endif
+    return r;
+}
+
 static int termwrite(int fd, char const *s, size_t len)
 {
     while (len) {
@@ -1620,7 +1799,8 @@ static int checkterm(int idx, int quick)
     char   line[600];
     size_t llen = 0;
     int    inrun = 0, step = 0, nruns = 0, ok = 1, done = 0, endwait = 0;
-    double stepat = 0, runat = 0, secs = 0;
+    double stepat = 0, runat = 0, secs = 0, idleat = 0;
+    Idle   idlewas = {0};
     for (;;) {
         struct pollfd pf[2] = {{ptm, POLLIN, 0}, {up[0], POLLIN, 0}};
         int busy = inrun && step<NSTEPS && c->steps[step].op;
@@ -1643,8 +1823,14 @@ static int checkterm(int idx, int quick)
             if (s->op == T_EXPECT) {
                 char *p = strstr(out+match, s->s);
                 if (!p) {
-                    if (now-stepat > 5*FORKSCALE) {
-                        if (ok) snprintf(why, sizeof(why), "no \"%s\" on the terminal", s->s);
+                    double limit = s->n ? s->n/1000.0*FORKSCALE : 5*FORKSCALE;
+                    if (now-stepat > limit) {
+                        if (ok && s->n) {
+                            snprintf(why, sizeof(why), "no \"%s\" within %d ms", s->s,
+                                     s->n*FORKSCALE);
+                        } else if (ok) {
+                            snprintf(why, sizeof(why), "no \"%s\" on the terminal", s->s);
+                        }
                         ok = 0;
                         if (write(down[1], "c", 1) < 0) {}
                         step = NSTEPS;
@@ -1656,6 +1842,26 @@ static int checkterm(int idx, int quick)
                 termwrite(ptm, s->s, strlen(s->s));
             } else if (s->op == T_DELAY) {
                 if ((now-stepat)*1000 < s->n) break;
+            } else if (s->op == T_IDLE) {
+                if (!idleat) {
+                    idleat   = now;
+                    idlewas  = idlesample(pid);
+                }
+                if ((now-stepat)*1000 < s->n) break;
+                Idle got = idlesample(pid);
+                long wakes = got.wakes - idlewas.wakes;
+                long cpu   = (got.cpuns - idlewas.cpuns) / 1000000;
+                int  mw    = c->maxwake ? c->maxwake : 1;
+                int  mc    = c->maxcpu ? c->maxcpu : 5;
+                if (ok && (got.wakes<0 || idlewas.wakes<0)) {
+                    snprintf(why, sizeof(why), "no idle sample");
+                    ok = 0;
+                } else if (ok && (wakes>mw || cpu>mc*FORKSCALE)) {
+                    snprintf(why, sizeof(why), "idle %d ms: %ld wakeups, %ld ms CPU",
+                             s->n, wakes, cpu);
+                    ok = 0;
+                }
+                idleat = 0;
             } else if (s->op == T_RESIZE) {
                 struct winsize ws = {(unsigned short)(s->n/1000),
                                      (unsigned short)(s->n%1000), 0, 0};

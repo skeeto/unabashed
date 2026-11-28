@@ -775,7 +775,19 @@ and plays each run the case's steps (keys once some output shows,
 delays, a resize, a cancel, a SIGINT|UB_GROUP, a plain SIGTSTP, a
 hangup), then checks the output, and what the case left: programs that
 must outlive the run, with their `live 0` from the `child` hook (then
-killed, the last left for the library to reap), a file $UBF. A case
+killed, the last left for the library to reap), a file $UBF. A step
+that waits for output may have a deadline in ms (scaled under ASan), as
+for a prompt that must come back at once. An idle step samples the
+host child's wakeups and CPU time over its span (Linux: its threads'
+context switches and schedstat; macOS: proc_pid_rusage's interrupt and
+package-idle wakeups, and user and system time), which must stay
+within the case's limits (by default 1 wakeup, 5 ms). A case may name
+signals the host must not get meanwhile (a mask). An outlive case's
+script writes `L pid` (must outlive the run) and `G pid` (must not)
+lines to $UBF: the check polls them for 1 s, then kills the L ones,
+only ever the host's own unreaped children. `ubhost --tcfront [MS]`
+prints "front" or "back", whether its group holds the terminal, and
+each change for MS ms more. A case
 that hangs up has its pty to one run, with no warm-up, and compares
 what the dead terminal leaves alone: the dispositions and mask, the
 threads, the descriptors' files, and the rest but the mappings. The
