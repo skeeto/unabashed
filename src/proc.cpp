@@ -1006,8 +1006,13 @@ static b32 hiddencode(Shell *sh, Str t)
 // So would command_not_found_handle writing more than a pipe holds,
 // should the program not be found after all (PATH=/x prog, or one the
 // words assign), so a defined handler rules this out.
+static b32 libdirectstage(Shell *, Arena, Node *, b32 first);
+
 static b32 directstage(Shell *sh, Arena scratch, Node *n, b32 first)
 {
+    if constexpr (LIBMODE) {
+        if (!sh->win32) return libdirectstage(sh, scratch, n, first);
+    }
     if (!likelyexternal(sh, n) || n->redirs) return 0;
     if (findfunc(sh, "command_not_found_handle")) return 0;
     for (Word *w = n->words; w; w = w->next) {
@@ -1021,6 +1026,96 @@ static b32 directstage(Shell *sh, Arena scratch, Node *n, b32 first)
     Word *w = n->words;
     while (isassignword(w)) w = w->next;
     return haspath(sh, w->text) || commandpath(sh, &scratch, w->text, 0).data;
+}
+
+// May a redirection go with a direct start (libdirectstage)? To a
+// file, a descriptor's dup, move or close, or a here-document or
+// here-string (materialized, with no pump), with no {var} and no word
+// that runs code when expanded. Nor one naming BASHPID (it would be the
+// expanding subshell's) or PATH (see libdirectstage).
+static b32 plainredir(Shell *sh, Redir *r)
+{
+    if (r->srcvar) return 0;
+    switch (r->op) {
+    case R_OUTPUT: case R_INPUT: case R_APPEND: case R_INOUT:
+    case R_CLOBBER: case R_ERRANDOUT: case R_APPENDERRANDOUT:
+    case R_HERESTRING:
+        if (!r->word) return 0;
+        break;
+    case R_DUPOUTWORD:  // >&file
+        if (!r->word || (r->word->flags & (W_HASDOLLAR|W_QUOTED))) return 0;
+        break;
+    case R_HEREDOC: case R_HEREDOCSTRIP:
+        if (runscode(r->body) || hiddencode(sh, r->body)) return 0;
+        if (find(r->body, "BASHPID")>=0 || find(r->body, "PATH")>=0) return 0;
+        break;
+    case R_DUPIN: case R_DUPOUT: case R_CLOSE: case R_MOVEIN: case R_MOVEOUT:
+        break;
+    default:
+        return 0;
+    }
+    if (Word *w = r->op==R_HEREDOC || r->op==R_HEREDOCSTRIP ? 0 : r->word) {
+        Str t = w->text;
+        if (runscode(t) || hiddencode(sh, t)) return 0;
+        if (find(t, "BASHPID")>=0 || find(t, "PATH")>=0) return 0;
+    }
+    return 1;
+}
+
+// Might this word bind or name PATH, so that a command search could
+// fail where directstage's found it? An assignment to PATH or through a
+// nameref (leading, or anywhere under set -k), or an expansion naming
+// PATH.
+static b32 bindspath(Shell *sh, Word *w, b32 leading)
+{
+    Str t = w->text;
+    if ((leading || sh->opt[O_KEYWORD]) && isassignword(w)) {
+        iz  e    = 0;
+        for (; e<t.len && identchar(t[e]); e++) {}
+        Str name = {t.data, e};
+        if (name == "PATH") return 1;
+        Value *v = rawlookup(sh, name);
+        if (v && (v->attrs & V_NAMEREF)) return 1;
+    }
+    return find(t, "$")>=0 && find(t, "PATH")>=0;
+}
+
+// directstage in a POSIX library run, where a background job, a coproc
+// and a pipeline stage may also have plain redirections (plainredir),
+// so that $! is its program's. A defined command_not_found_handle rules
+// out only a name without a slash whose search a word may change (see
+// bindspath); runexternal makes any other miss a retry, so the handler
+// runs as shell code, never inside the start. A file the kernel would
+// refuse (no #!) is shell code from the start, so that its redirections
+// apply once.
+static b32 libdirectstage(Shell *sh, Arena scratch, Node *n, b32 first)
+{
+    if (!likelyexternal(sh, n)) return 0;
+    for (Redir *r = n->redirs; r; r = r->next) {
+        if (!plainredir(sh, r)) return 0;
+    }
+    Word *name    = n->words;
+    b32   binds   = 0;
+    b32   leading = 1;
+    for (Word *w = n->words; w; w = w->next) {
+        if (runscode(w->text) || hiddencode(sh, w->text)) return 0;
+        leading &= isassignword(w);
+        binds   |= bindspath(sh, w, leading);
+    }
+    while (isassignword(name)) name = name->next;
+    b32 slash = haspath(sh, name->text);
+    if (!slash && binds && findfunc(sh, "command_not_found_handle")) return 0;
+    Fdtab *t = sh->fds;
+    for (i32 fd = first ? 0 : 2; fd < t->top; fd++) {
+        File *f = t->fd[fd];
+        if (fd!=1 && f && f->kind!=F_OS && f->kind!=F_CAPTURE) return 0;
+    }
+    Str path = slash ? name->text : commandpath(sh, &scratch, name->text, 0);
+    if (!path.data) return 0;
+    if constexpr (LIBMODE) {
+        if (n->redirs && lib_sniff(sh->os, scratch, absolute(sh, &scratch, path))) return 0;
+    }
+    return 1;
 }
 
 // Start an external stage: its words expand in a synchronous subshell

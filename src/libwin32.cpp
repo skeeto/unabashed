@@ -223,6 +223,11 @@ static u64 lib_ttybits(Os *)
     return 0;  // POSIX only
 }
 
+static i32 lib_sniff(Os *, Arena, Str)
+{
+    return 0;  // POSIX only
+}
+
 static c16 *lib_tmpdir(Os *os)
 {
     return ((Lib *)os)->tmpdir;

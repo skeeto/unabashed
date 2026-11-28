@@ -583,6 +583,9 @@ static void    os_racy(Os *);
 // +1 as one begins, -1 as it ends), which poll for stops meanwhile.
 // lib_ttybits takes the terminal's INTs and QUITs that came while the
 // host's group held the terminal (a mask, in core numbering).
+// lib_sniff is what the kernel would make of starting program path
+// (absolute), following #! interpreters: E_NOEXEC for one the core would
+// run as shell code, E_ACCES for one it cannot start; 0 to just try.
 // lib_exitwanted says whether the host wants lib_exit's call, the run's
 // state as it ends (status as sh_main returns it; pwd and cwd empty for
 // none; env unknown when !envok). lib_exitbase records the exports the
@@ -594,6 +597,7 @@ static b32     lib_sysroot(Os *);
 static b32     lib_term(Os *);
 static void    lib_stopwait(Os *, i32 delta);
 static u64     lib_ttybits(Os *);
+static i32     lib_sniff(Os *, Arena scratch, Str path);
 static b32     lib_exitwanted(Os *);
 static void    lib_exitbase(Os *, Arena *, Slice<Str> env, b32 ok);
 static void    lib_exit(Os *, Arena, i32 status, Str pwd, Str cwd, Slice<Str> env, b32 envok);

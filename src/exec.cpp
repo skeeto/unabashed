@@ -3097,6 +3097,12 @@ static i32 runexternal(Shell *sh, Arena a, Str *argv, iz argc, Slice<Str> env,
     } else {
         path = commandpath(sh, &a, name, 1);
         Func *handler = path.data ? 0 : findfunc(sh, "command_not_found_handle");
+        if constexpr (LIBMODE) {
+            if (handler && !sh->inhandler && direct) {
+                direct->retry = 1;  // the handler runs as shell code
+                return 0;
+            }
+        }
         if (handler && !sh->inhandler) {
             // As bash, in a subshell, given the command and arguments
             SubJob j = {};

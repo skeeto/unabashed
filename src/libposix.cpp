@@ -814,6 +814,35 @@ static i32 kernelsniff(Arena scratch, Str path)
     return E_NOEXEC;
 }
 
+// lib_sniff: kernelsniff, then the same for a #! line's interpreter, a
+// few levels deep as Linux allows. The kernel refuses a script whose
+// interpreter it would refuse, and the core then runs it as shell code.
+// An interpreter named relatively, or a line past the bytes read, is
+// left to the kernel.
+static i32 lib_sniff(Os *, Arena scratch, Str path)
+{
+    for (i32 depth = 0; depth < 4; depth++) {
+        i32 err = kernelsniff(scratch, path);
+        if (err) return err;
+        Arena t  = scratch;
+        i32   fd = open(cpath(&t, path), O_RDONLY|O_CLOEXEC|O_NOCTTY|O_NONBLOCK);
+        if (fd < 0) return 0;
+        u8 head[256];
+        iz n = read(fd, head, sizeof(head));
+        close(fd);
+        if (n<2 || head[0]!='#' || head[1]!='!') return 0;
+        iz beg = 2;
+        for (; beg<n && (head[beg]==' ' || head[beg]=='\t'); beg++) {}
+        iz end = beg;
+        for (; end<n && head[end]!=' ' && head[end]!='\t' && head[end]!='\n'; end++) {}
+        if (end==n || end==beg || head[beg]!='/') return 0;
+        u8 *copy = alloc<u8>(&scratch, end-beg);
+        for (iz i = 0; i < end-beg; i++) copy[i] = head[beg+i];
+        path = {copy, end-beg};
+    }
+    return 0;
+}
+
 // The spawn hook's, and a held START's (the sniff decides whether it
 // is shell code after all): the program it asked of, or a wrapper that
 // starts it, wrap[0] with wrap[1...], the path, and its argv

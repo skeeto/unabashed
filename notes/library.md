@@ -604,7 +604,16 @@ the suite tests that fail through the drop-in, with reasons:
   `set -e; set -m` goes on, as in bash. `suspend` is refused, and
   nothing stops.
 - A background level is a fiber, not a process, so `$!` is a virtual
-  pid, as under `tests --fibers`.
+  pid, as under `tests --fibers`. A background simple command, coproc
+  or pipeline stage that is a program starts directly instead, and `$!`
+  is its pid. POSIX: plain redirections don't prevent that (files,
+  dups, moves, closes, here-documents and here-strings, with no word
+  that runs code, no `{var}`, and none naming BASHPID or PATH). Their
+  open errors are reported before `[N] PID`, and a file without `#!`
+  that the kernel would refuse is shell code from the start. A defined
+  command_not_found_handle keeps a command a fiber only when its name
+  has no slash and some word binds or names PATH; a program that isn't
+  found after all runs the handler as shell code.
 - `exec` does not replace the host. The program runs while the run
   waits, so the shell keeps its pid.
 - A subshell is a level, so a stop signal it sends to `$$` is refused.
