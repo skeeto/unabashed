@@ -1065,6 +1065,13 @@ static TermCase const termcases[] = {
     // A program's group holds the terminal while in front
     {"terminal: a program in front", "cd \"$T\"; ln -sf \"$UBCHECK\" ubtc; ./ubtc --tcfront",
      0, "front"},
+    // A stopped program is not taken for an ended one: macOS reports
+    // stops to the look for an exit, and one in a group of its own is
+    // held, not reaped at once
+    {"terminal: a stopped program",
+     "cd \"$T\"; ln -sf \"$UBCHECK\" ubtc; ./ubtc --pgsleep >/dev/null & p=$!; sleep 0.2;"
+     " kill -STOP $p; sleep 0.2; kill -CONT $p; kill $p; wait $p; echo \"w=$?\";"
+     " kill -9 -- -$p", 0, "w=143\r\n"},
     // A disowned program outlives the run; one that ended is gone
     {"terminal: a disowned program outlives the run",
      "sleep 30 & disown; echo \"L $!\" >>$UBF; sleep 0 & echo \"G $!\" >>$UBF; wait $!",

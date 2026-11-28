@@ -733,7 +733,11 @@ static pid_t lib_wait4(pid_t pid, i32 *status, i32 flags, struct rusage *ru)
         long r    = waitid(P_PID, (id_t)pid, &si, WEXITED|WNOHANG|WNOWAIT);
         #endif
         if (r < 0) return -1;
-        if (si.si_pid == pid) {
+        // macOS: the look for an exit also reports a stopped or
+        // continued program, left for the stop look below
+        b32 ended = si.si_code==CLD_EXITED || si.si_code==CLD_KILLED ||
+                    si.si_code==CLD_DUMPED;
+        if (si.si_pid==pid && ended) {
             *status = wstatusof(&si);
             if (owed && alone(pid)) {
                 // Nothing else holds the group's id: reaped now, its time
