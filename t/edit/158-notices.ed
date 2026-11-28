@@ -1,0 +1,20 @@
+# The prompt's job notices, as bash's notify_of_job_status: a stopped
+# job's on a line of its own, after a blank one, and the shell's
+# directory, as "(wd now: DIR)", after a job's that started elsewhere
+size 24 60
+rc PS1='$ '
+keys sleep 9\r
+pause 300
+keys \C-z
+pause 300
+keys echo "s $?"; p=$(jobs -p %1); kill $p; kill -CONT $p; sleep .3\r
+pause 800
+keys { sleep 31 & } 2>/dev/null; kill -STOP $!; sleep .3\r
+pause 800
+keys kill -CONT %1; kill %1; sleep .3\r
+pause 800
+keys { sleep 1 & } 2>/dev/null; cd /tmp; sleep 1.5\r
+pause 2000
+keys { sleep 32 & sleep 33 & } 2>/dev/null; kill -STOP %1; sleep .2; kill -STOP %2; sleep .3\r
+pause 1200
+snap

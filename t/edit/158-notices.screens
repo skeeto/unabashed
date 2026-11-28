@@ -1,0 +1,48 @@
+== snap 1
+$ sleep 9
+^Z
+[1]+  Stopped                    sleep 9
+$ echo "s $?"; p=$(jobs -p %1); kill $p; kill -CONT $p; slee
+p .3
+s 148
+[1]+  Terminated                 sleep 9
+$ { sleep 31 & } 2>/dev/null; kill -STOP $!; sleep .3
+
+[1]+  Stopped                    sleep 31
+$ kill -CONT %1; kill %1; sleep .3
+[1]+  Terminated                 sleep 31
+$ { sleep 1 & } 2>/dev/null; cd /tmp; sleep 1.5
+[1]+  Done                       sleep 1  (wd: ~)
+(wd now: /tmp)
+$ { sleep 32 & sleep 33 & } 2>/dev/null; kill -STOP %1; slee
+p .2; kill -STOP %2; sleep .3
+
+[1]+  Stopped                    sleep 32
+
+[2]+  Stopped                    sleep 33
+$
+@ 21,2
+== snap 2
+$ sleep 9
+^Z
+[1]+  Stopped                    sleep 9
+$ echo "s $?"; p=$(jobs -p %1); kill $p; kill -CONT $p; slee
+p .3
+s 148
+[1]+  Terminated                 sleep 9
+$ { sleep 31 & } 2>/dev/null; kill -STOP $!; sleep .3
+
+[1]+  Stopped                    sleep 31
+$ kill -CONT %1; kill %1; sleep .3
+[1]+  Terminated                 sleep 31
+$ { sleep 1 & } 2>/dev/null; cd /tmp; sleep 1.5
+[1]+  Done                       sleep 1  (wd: ~)
+(wd now: /tmp)
+$ { sleep 32 & sleep 33 & } 2>/dev/null; kill -STOP %1; slee
+p .2; kill -STOP %2; sleep .3
+
+[1]+  Stopped                    sleep 32
+
+[2]+  Stopped                    sleep 33
+$
+@ 21,2

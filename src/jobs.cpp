@@ -644,9 +644,18 @@ static void notifyprompt(Shell *sh, Arena scratch, Job *only)
             j->notified = j->done;
             continue;
         }
+        // As bash's notify_of_job_status: a stopped job's notice on a
+        // line of its own, and then the shell's directory if the job's
+        // is another
         Arena a = scratch;
         flushbout(sh);
-        fdwrite(sh, 2, jobline(sh, &a, j, 0));
+        Str line = jobline(sh, &a, j, 0);
+        if (j->stopped && !j->done) line = concat(&a, "\n", line);
+        if (!(j->wd == sh->wd)) {
+            line = concat3(&a, line, "(wd now: ", politedir(sh, &a, sh->wd));
+            line = concat(&a, line, ")\n");
+        }
+        fdwrite(sh, 2, line);
         j->notified = 1;
     }
     cleanupjobs(sh);
