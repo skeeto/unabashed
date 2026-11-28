@@ -2103,7 +2103,11 @@ static i32 b_fg(Shell *sh, Str *args, iz nargs, Arena scratch)
             os_kill(sh->os, -j->pgid, 18);
             j->stopped = 0;
         }
+        // a hangup meanwhile sends the job HUP (hangupinner), as bash's
+        // to the job in front
+        sh->sig->fgchild = -j->pgid;
         joinorstop(sh, j, 0);
+        sh->sig->fgchild = 0;
         if (tty) os_tcpgrp(sh->os, sh->jctty, sh->shellpgid);
         if (j->stopped) return fgstop(sh, scratch, j);
         joindone(sh, j);

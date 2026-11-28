@@ -1,0 +1,15 @@
+# A hangup while fg waits for a job sends the job HUP, as bash's to the
+# job in front: the job ends, and the shell with it at once, saving its
+# history (pty only; the check polls, since the HUP lands as the shell
+# exits)
+size 24 60
+rc PS1='$ '
+rc HISTFILE=~/hist
+keys { /bin/sleep 60 & } 2>/dev/null; echo $! >~/pid\r
+pause 300
+keys fg\r
+pause 500
+hangup
+after cat ~/hist
+after i=0; while kill -0 $(cat ~/pid) 2>/dev/null && [ $i -lt 10 ]; do sleep 0.1; i=$((i+1)); done; kill -0 $(cat ~/pid) 2>/dev/null && echo alive || echo gone
+after kill $(cat ~/pid) 2>/dev/null; true
