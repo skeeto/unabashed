@@ -57,6 +57,7 @@ static i32      fgstopped(Shell *, Arena, Handle proc, i64 pid, i32 sig);
 static Handle   spawnstage(Shell *, Node *, File *in, File *out, i64 grp,
                            i64 *pid, Arena);
 static b32      runfgimage(Shell *, Node *, Arena);
+static void     pipedemote(Shell *);                          // proc.cpp
 static void     runasync(Shell *, Node *, Arena);
 static void     runcoproc(Shell *, Node *, Arena);
 static void     notifyjobs(Shell *, Arena);
@@ -3102,6 +3103,7 @@ static i32 runexternal(Shell *sh, Arena a, Str *argv, iz argc, Slice<Str> env,
                 direct->retry = 1;  // the handler runs as shell code
                 return 0;
             }
+            if (handler && !sh->inhandler && sh->spawngrp) pipedemote(sh);
         }
         if (handler && !sh->inhandler) {
             // As bash, in a subshell, given the command and arguments
@@ -3186,6 +3188,9 @@ static i32 runexternal(Shell *sh, Arena a, Str *argv, iz argc, Slice<Str> env,
     }
     if (err == E_NOEXEC && isshellscript(sh, a, path)) {
         // No #! line: bash runs it as a shell script in a subshell
+        if constexpr (LIBMODE) {
+            if (sh->spawngrp) pipedemote(sh);  // a grouped pipeline's last
+        }
         Str src = readwholefile(sh, &a, path, &err);
         if (err) {
             // that subshell cannot open it, and says so with no line

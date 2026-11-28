@@ -636,6 +636,20 @@ static b32 ossignals(Sched *s)
     u64 own = os_sigpending(s->os);
     u64 grp = os_siggroup(s->os);
     b32 any = own || grp;
+    if constexpr (LIBMODE) {
+        // The terminal's ^C and ^\ reached the host, whose group took the
+        // terminal back from a pipeline's group still running (its last
+        // stage ended, or it fell back to shell code): relayed to that
+        // group, with a CONT, as the kernel would have sent them there
+        Sigproc *p   = s->top;
+        u64      tty = lib_ttybits(s->os);
+        if (tty && p && p->fgwait && p->fgchild<0) {
+            for (u64 m = tty; m; m &= m-1) {
+                os_kill(s->os, p->fgchild, __builtin_ctzll(m)+1);
+            }
+            os_kill(s->os, p->fgchild, 18);
+        }
+    }
     if ((own & sigbit(2)) && s->top && !s->top->execpid) {
         Sigproc *p  = s->top;
         Shell   *sh = p->sh;

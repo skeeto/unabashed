@@ -1264,6 +1264,14 @@ static b32 directbg(Shell *sh, Arena scratch, Node *n, b32 nullin)
 
 static void runasync1(Shell *, Node *, Arena);
 
+// At a library run's interactive top under job control, where a job
+// that is shell code (a fiber) or a coproc is never a group of its own
+// (b1): fg, bg and %N refuse it as started without job control.
+static b32 fiberjobs(Shell *sh)
+{
+    return !sh->win32 && interactivetop(sh) && sh->shellpgid;
+}
+
 // "node &": start it in the background as a job, and set $!. As in
 // bash, "a & b &" is two jobs, but "a && b &" one.
 static void runasync(Shell *sh, Node *n, Arena scratch)
@@ -1372,6 +1380,14 @@ static void runasync1(Shell *sh, Node *n, Arena scratch)
         }
     }
     if (retry) {
+        if constexpr (LIBMODE) {
+            // A fiber job reads /dev/null unless redirected, as it could
+            // not stop on the terminal's TTIN
+            if (!nullin && fiberjobs(sh) && !sh->stdinredir && !stdinredirects(n->redirs)) {
+                nullin = 1;
+                in     = devnull(sh, scratch);
+            }
+        }
         sh->debugdone  = debugged;
         sh->xtracedone = traced;
         sh->forked    = n->kind == N_SIMPLE;
@@ -1393,6 +1409,9 @@ static void runasync1(Shell *sh, Node *n, Arena scratch)
     fileunref(sh, in);
     Job *j = newjob(sh, scratch, text, t, pid, 0);
     if (grouped && t && iswaiter(t)) j->pgid = pid;
+    if constexpr (LIBMODE) {
+        if (fiberjobs(sh) && !(t && iswaiter(t))) j->jc = 0;
+    }
     announcejob(sh, scratch, j);
     if (!t) {
         j->done   = 1;
@@ -1664,6 +1683,9 @@ static void runcoproc(Shell *sh, Node *n, Arena scratch)
     c->next  = sh->coprocs;
     sh->coprocs = c;
     Job *j = newjob(sh, scratch, n, task, pid, 0);
+    if constexpr (LIBMODE) {
+        if (fiberjobs(sh)) j->jc = 0;  // never a group of its own
+    }
     announcejob(sh, scratch, j);
     if (!task) {
         j->done   = 1;

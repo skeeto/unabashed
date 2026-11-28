@@ -1006,12 +1006,17 @@ static b32 hiddencode(Shell *sh, Str t)
 // So would command_not_found_handle writing more than a pipe holds,
 // should the program not be found after all (PATH=/x prog, or one the
 // words assign), so a defined handler rules this out.
-static b32 libdirectstage(Shell *, Arena, Node *, b32 first);
+// libdirectstage's mode: the first stage (its input is inherited); sniff
+// the program even without redirections; the last stage (no test of the
+// inherited descriptors, as it runs in the level, which may pump); no
+// hash hit counted.
+enum : i32 { DS_FIRST = 1, DS_SNIFF = 2, DS_LAST = 4, DS_QUIET = 8 };
+static b32 libdirectstage(Shell *, Arena, Node *, i32 mode);
 
 static b32 directstage(Shell *sh, Arena scratch, Node *n, b32 first)
 {
     if constexpr (LIBMODE) {
-        if (!sh->win32) return libdirectstage(sh, scratch, n, first);
+        if (!sh->win32) return libdirectstage(sh, scratch, n, first ? DS_FIRST : 0);
     }
     if (!likelyexternal(sh, n) || n->redirs) return 0;
     if (findfunc(sh, "command_not_found_handle")) return 0;
@@ -1088,7 +1093,7 @@ static b32 bindspath(Shell *sh, Word *w, b32 leading)
 // runs as shell code, never inside the start. A file the kernel would
 // refuse (no #!) is shell code from the start, so that its redirections
 // apply once.
-static b32 libdirectstage(Shell *sh, Arena scratch, Node *n, b32 first)
+static b32 libdirectstage(Shell *sh, Arena scratch, Node *n, i32 mode)
 {
     if (!likelyexternal(sh, n)) return 0;
     for (Redir *r = n->redirs; r; r = r->next) {
@@ -1106,14 +1111,23 @@ static b32 libdirectstage(Shell *sh, Arena scratch, Node *n, b32 first)
     b32 slash = haspath(sh, name->text);
     if (!slash && binds && findfunc(sh, "command_not_found_handle")) return 0;
     Fdtab *t = sh->fds;
-    for (i32 fd = first ? 0 : 2; fd < t->top; fd++) {
+    for (i32 fd = mode&DS_FIRST ? 0 : 2; !(mode&DS_LAST) && fd<t->top; fd++) {
         File *f = t->fd[fd];
         if (fd!=1 && f && f->kind!=F_OS && f->kind!=F_CAPTURE) return 0;
     }
-    Str path = slash ? name->text : commandpath(sh, &scratch, name->text, 0);
+    Str path = name->text;
+    if (!slash && mode&DS_QUIET) {
+        HashCmd *h = hashfind(sh, path);
+        path = h ? h->path : pathlookup(sh, &scratch, path);
+    } else if (!slash) {
+        path = commandpath(sh, &scratch, path, 0);
+    }
     if (!path.data) return 0;
     if constexpr (LIBMODE) {
-        if (n->redirs && lib_sniff(sh->os, scratch, absolute(sh, &scratch, path))) return 0;
+        if ((n->redirs || mode&DS_SNIFF) &&
+                lib_sniff(sh->os, scratch, absolute(sh, &scratch, path))) {
+            return 0;
+        }
     }
     return 1;
 }
@@ -1180,6 +1194,12 @@ struct Stages {
 static void dropstages(Shell *sh, Stages *p)
 {
     Sched *s = sh->sched;
+    if constexpr (LIBMODE) {
+        // the job may hold the terminal: the host takes it back
+        if (p->grouped && sh->jctty!=BADHANDLE) {
+            os_tcpgrp(sh->os, sh->jctty, sh->shellpgid);
+        }
+    }
     for (i32 k = 0; k < p->n; k++) {
         fileunref(sh, p->in[k]);
         fileunref(sh, p->out[k]);
@@ -1306,6 +1326,42 @@ static void pipestopped(Shell *sh, Arena scratch, Node *n, Task **tasks,
     setpstat(sh, &zero, 1);
 }
 
+// In a library run (b1, where shell code can't stop), a pipeline under
+// job control is grouped only if every stage starts directly: decided
+// up front, the programs sniffed, so that no stage falls back to shell
+// code in the host's group while the job holds the terminal.
+static b32 pipegroupable(Shell *sh, Arena scratch, Node **stages, i32 n)
+{
+    for (i32 k = 0; k < n; k++) {
+        i32 mode = DS_SNIFF | DS_QUIET | (k ? 0 : DS_FIRST) | (k<n-1 ? 0 : DS_LAST);
+        if (!libdirectstage(sh, scratch, stages[k], mode)) return 0;
+    }
+    return 1;
+}
+
+// A grouped pipeline's stage fell back to shell code after all (a race,
+// a DEBUG trap that changed PATH, the handler), which can't join the
+// job's group in a library run: the terminal goes back to the host's
+// group at once, even if no group was made yet (the stage itself may
+// have taken it), and the stages still to start start ungrouped.
+static void pipedemote(Shell *sh)
+{
+    if (sh->jctty != BADHANDLE) os_tcpgrp(sh->os, sh->jctty, sh->shellpgid);
+    sh->spawngrp = 0;
+    sh->spawnfg  = 0;
+    sh->pipetail = 0;
+    closegate(sh);
+}
+
+// A DEBUG trap's program, run between a grouped pipeline's stages, took
+// the terminal and gave it to the host: back to the job's group.
+static void stagetty(Shell *sh, b32 still, i64 grp, Node *stage)
+{
+    if (!still || !grp || sh->jctty==BADHANDLE || stage->kind!=N_SIMPLE) return;
+    if (!sh->traps || !sh->traps[TRAP_DEBUG].len) return;
+    os_tcpgrp(sh->os, sh->jctty, grp);
+}
+
 static void runpipeline(Shell *sh, Node *n, Arena scratch)
 {
     b32 armed = errarmed(sh);
@@ -1346,6 +1402,11 @@ static void runpipeline(Shell *sh, Node *n, Arena scratch)
     // Under job control every stage is a process of the job's group (as
     // bash forks shell code too), joined by OS pipes
     b32 grouped = fgjobctl(sh);
+    if constexpr (LIBMODE) {
+        if (grouped) grouped = pipegroupable(sh, scratch, stages, nstages);
+    }
+    b32  still = grouped;  // library: not yet demoted (pipedemote)
+    b32 *ingrp = LIBMODE ? alloc<b32>(&scratch, nstages) : 0;
     if (grouped && nstages>1) opengate(sh);
     for (i32 k = 0; k+1 < nstages; k++) {
         if (ext[k] || ext[k+1] || grouped) {
@@ -1387,6 +1448,7 @@ static void runpipeline(Shell *sh, Node *n, Arena scratch)
         if (!sh->flow) sh->status = before;
         statuses[k] = 0;
         b32 skip  = stagedebug(sh, stages[k], before, scratch, &started, bg);
+        if constexpr (LIBMODE) stagetty(sh, still, grp, stages[k]);
         b32 retry = !skip;
         ran[k] = !skip;
         sh->debugdone = stages[k]->kind == N_SIMPLE;
@@ -1395,22 +1457,30 @@ static void runpipeline(Shell *sh, Node *n, Arena scratch)
         b32 redir = forkedstdin(sh, stages[k], k>0);
         if (!skip && ext[k] && directstage(sh, scratch, stages[k], !k)) {
             u64 group = setgroup(s, nexttag(s));  // tracing: as a stage task
-            sh->spawngrp = grouped ? (grp ? grp : -1) : 0;
-            sh->spawnfg  = grouped && !grp;
+            b32 g = LIBMODE ? still : grouped;
+            sh->spawngrp = g ? (grp ? grp : -1) : 0;
+            sh->spawnfg  = g && !grp;
             procs[k] = spawndirect(sh, stages[k], in[k], out[k], scratch,
                                    statuses+k, &retry);
             sh->spawngrp = 0;
             sh->spawnfg  = 0;
             setgroup(s, group);
             pids[k]  = sh->childpid;
-            if (grouped && !grp && procs[k]!=BADHANDLE) grp = pids[k];
+            if (g && !grp && procs[k]!=BADHANDLE) grp = pids[k];
+            if constexpr (LIBMODE) ingrp[k] = g && procs[k]!=BADHANDLE;
             sh->status = before;
             sh->debugdone = stages[k]->kind == N_SIMPLE;  // for a retry
             sh->xtracedone = retry;  // as bash, which forks once
             sh->forked    = stages[k]->kind == N_SIMPLE;
             sh->forkstage = sh->forked && !bg;
         }
-        if (retry && grouped) {
+        if constexpr (LIBMODE) {
+            if (retry && still) {
+                pipedemote(sh);
+                still = 0;
+            }
+        }
+        if (retry && (LIBMODE ? still : grouped)) {
             i64    pid  = 0;
             i32    uncounted = bg || stages[k]->kind==N_SIMPLE;  // as spawnvproc's
             sh->simplestages += uncounted;
@@ -1455,6 +1525,7 @@ static void runpipeline(Shell *sh, Node *n, Arena scratch)
     b32   inhere = sh->shopt[S_LASTPIPE] && !sh->jobctl && !bg;
     b32   skip   = (!inhere || sh->flow) &&
                    stagedebug(sh, stage, before, scratch, &started, bg);
+    if constexpr (LIBMODE) stagetty(sh, still, grp, stage);
     i32   flowed = sh->flow ? sh->status : -1;  // the action's return
     ran[last] = !skip;
     Undo *mark  = sh->undo;
@@ -1507,7 +1578,8 @@ static void runpipeline(Shell *sh, Node *n, Arena scratch)
         sh->debugdone = stage->kind == N_SIMPLE;
         sh->forked    = stage->kind == N_SIMPLE;
         sh->forkstage = sh->forked && !bg;
-        if (grouped && ext[last] && stage->kind==N_SIMPLE) {
+        b32 g = LIBMODE ? still : grouped;
+        if (g && ext[last] && stage->kind==N_SIMPLE) {
             // a program joins the group, and its stop stops the job
             sh->spawngrp = grp ? grp : -1;
             sh->spawnfg  = !grp;
@@ -1515,10 +1587,10 @@ static void runpipeline(Shell *sh, Node *n, Arena scratch)
         }
         Handle lproc = BADHANDLE;
         i64    lpid  = 0;
-        if (grouped && !(ext[last] && stage->kind==N_SIMPLE)) {
+        if (g && !(ext[last] && stage->kind==N_SIMPLE)) {
             lproc = spawnstage(sh, stage, 0, 0, grp, &lpid, scratch);
         }
-        if (!(grouped && ext[last] && stage->kind==N_SIMPLE)) {
+        if (!(g && ext[last] && stage->kind==N_SIMPLE)) {
             closegate(sh);  // else once runprogram started it
         }
         if (lproc != BADHANDLE) {
@@ -1585,7 +1657,7 @@ static void runpipeline(Shell *sh, Node *n, Arena scratch)
         if (tasks[k]) {
             st = taskjoin(s, tasks[k]);
         } else if (procs[k] != BADHANDLE) {
-            if (!grouped) hangupstage(sh, procs[k], pids[k]);
+            if (LIBMODE ? !ingrp[k] : !grouped) hangupstage(sh, procs[k], pids[k]);
             st = taskwaitproc(s, procs[k]);
             if (st & WMISSED) died = ~(u64)0;  // see runprogram
             st &= ~(WMISSED|WNOLIB);
@@ -1600,8 +1672,21 @@ static void runpipeline(Shell *sh, Node *n, Arena scratch)
     // Under job control the terminal's INT reached only the job's group:
     // as bash, the shell acts on it if any stage died of it, unless a
     // last program that led the group did so already (runprogram)
-    b32 fgtail = ext[last] && stage->kind==N_SIMPLE && !grp;
+    // (The library's never acted on it there: a last program is a stage.)
+    b32 fgtail = !LIBMODE && ext[last] && stage->kind==N_SIMPLE && !grp;
     if (grouped && intr && !(fgtail && lastsig==2)) intrjob(sh);
+    if constexpr (LIBMODE) {
+        if (!grouped && fgjobctl(sh)) {
+            // As subshell() under job control: bash's pipeline would be
+            // a job of its own, which alone the terminal's signals reach,
+            // so the shell acts only on a stage's INT death
+            takeossigs(sh);
+            u64 got = sh->sig->waitsig;
+            sh->sig->waitsig = 0;
+            if (intr && (got & sigbit(2))) intrjob(sh);
+            died &= sigbit(2);
+        }
+    }
     sh->sig->fgchild = 0;
     waitdone(sh, died, extbad);
     i32 forked = 0;
