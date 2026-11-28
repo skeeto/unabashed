@@ -89,6 +89,16 @@ struct Lib {
     u32        ttysig[2]; // INTs and QUITs to every level so far (atomic):
                           // the terminal's, or the script's kill 0
 
+    // Stops: a program's stop comes with no exit event, only SIGCHLD.
+    // chldwake: a SIGCHLD wakes the run (atomic), the host's forwarded
+    // (libsignal) or, on macOS, the kqueue's own (watchchld), unless the
+    // host's handler has SA_NOCLDSTOP. stopwaits: foreground waits for a
+    // stop in progress (lib_stopwait), which wake to look meanwhile.
+    i32        chldwake;
+    b32        nocldstop;
+    b32        kqsig;     // macOS: SIGCHLD is watched on the kqueue
+    i32        stopwaits;
+
     // Memory
     LibRes    *res;
     iz         committed;
@@ -133,6 +143,7 @@ static b32  hostthread(i64 tid);
 static b32  fdname(i32 fd, char buf[PATH_MAX]);
 static b32  blockraised(Lib *);
 static void unraise();
+static void watchchld(Lib *, b32 on);  // macOS: SIGCHLD on the kqueue
 static CpuTimes threadcpu();  // the calling thread's own
 
 static __thread Lib *curlib;  // the run on this thread
@@ -220,6 +231,12 @@ static Str lib_root(Os *)
 static b32 lib_sysroot(Os *)
 {
     return 0;  // Windows only
+}
+
+// A foreground wait for a stop begins (+1) or ends (-1): see libwait
+static void lib_stopwait(Os *os, i32 delta)
+{
+    ((Lib *)os)->stopwaits += delta;
 }
 
 static b32 lib_term(Os *os)
@@ -1041,7 +1058,13 @@ static Io *libwait(Os *os, i64 deadline)
         if ((procs || named) && (timeout<0 || timeout>backoff)) {
             timeout = backoff;
         }
-        if (!watched) fds[1].fd = -1;  // ignored
+        if (l->stopwaits) {
+            // A stop wait looks every 16 ms with no wake for a stop, and
+            // with one every second, lest a SIGCHLD be lost
+            i32 cap = __atomic_load_n(&l->chldwake, __ATOMIC_RELAXED) ? 1000 : 16;
+            if (timeout<0 || timeout>cap) timeout = cap;
+        }
+        if (!watched && !(l->kqsig && l->stopwaits)) fds[1].fd = -1;  // ignored
         i32 r = poll(fds, (nfds_t)n, timeout);
         if (r<0 && errno!=EINTR) return 0;
         if (fds[0].revents) {
@@ -1461,7 +1484,9 @@ static i32 termclaim;
 // own group in front, and gives its own pid as $$; else E_INVAL, and
 // E_BUSY while another run of the process holds it. SIGTTIN and SIGTTOU
 // are blocked on the run's thread, so that teardown can take the
-// terminal back from a group that took it.
+// terminal back from a group that took it, and SIGCHLD, which Linux
+// drops at once while it is ignored by default and not blocked in the
+// thread that forked (the host's signal thread then never sees it).
 static i32 termsetup(Lib *l, ub_cmd const *cmd)
 {
     if (!(l->cfg.flags & UB_TERMINAL)) return 0;
@@ -1495,8 +1520,10 @@ static i32 termsetup(Lib *l, ub_cmd const *cmd)
     sigemptyset(&tty);
     sigaddset(&tty, SIGTTIN);
     sigaddset(&tty, SIGTTOU);
+    sigaddset(&tty, SIGCHLD);
     pthread_sigmask(SIG_BLOCK, &tty, l->masked ? 0 : &l->mask);
     l->masked = 1;
+    watchchld(l, 1);
     return 0;
 }
 
@@ -1619,6 +1646,7 @@ static void teardown(Lib *l)
         l->masked = 0;
     }
     if (l->term) {
+        watchchld(l, 0);
         l->term = 0;
         __atomic_store_n(&termclaim, 0, __ATOMIC_RELEASE);
     }
@@ -1645,6 +1673,9 @@ static i32 setup(Lib *l, ub_cmd const *cmd)
     if (sa.sa_handler==SIG_IGN || (sa.sa_flags & SA_NOCLDWAIT)) {
         return -E_CHILD;  // programs would vanish unwaited
     }
+    l->nocldstop = (sa.sa_flags & SA_NOCLDSTOP) != 0;  // no stop wakes
+    l->stopwaits = 0;
+    __atomic_store_n(&l->chldwake, 0, __ATOMIC_RELAXED);
     if (!blockraised(l)) return -E_INVAL;
     curlib = l;
 
@@ -1822,6 +1853,13 @@ static i32 libsignal(Lib *l, i32 sig)
 {
     i32 c = coresig(sig & 0xff);
     if (c<1 || c>64 || (sig & ~(0xff|UB_GROUP))) return -E_INVAL;
+    if ((sig & 0xff) == SIGCHLD) {
+        // Only a wake, to look for stops: the core reaps (and queues CHLD
+        // traps) on its own
+        if (!l->nocldstop) __atomic_store_n(&l->chldwake, 1, __ATOMIC_RELAXED);
+        wakeup(l);
+        return 0;
+    }
     if (sig==SIGHUP && hupdup(l)) return 0;
     u64 volatile *bits = sig&UB_GROUP ? &l->os.grpbits : &l->os.sigbits;
     bitsor(bits, (u64)1<<(c-1));

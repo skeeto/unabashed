@@ -13,9 +13,11 @@
 // UBHOST_TERM=0 never; the run does not see the variable. A run the
 // library refuses terminal mode, as it does unless ubhost leads the
 // session (or, detected, by a race), is reported and exits 126, never
-// retried without it. On macOS SIGWINCH, SIGURG and SIGIO are caught
-// (unless ignored on entry), in every drop-in run, so that they reach
-// the forwarder (notes/library.md, Terminal mode).
+// retried without it. On macOS SIGWINCH, SIGURG, SIGIO and SIGCHLD are
+// caught (unless ignored on entry), in every drop-in run, so that they
+// reach the forwarder (notes/library.md, Terminal mode). SIGCHLD is
+// forwarded too, as Prospero does, so that the run sees its programs'
+// stops at once; UBHOST_NOCHLD=1 stops that, for its fallback.
 //
 // "ubhost --check [--quick]" checks the host contract (ubcheck.c);
 // "ubhost --term-case N [--quick]" is its child for a terminal case, and
@@ -45,10 +47,12 @@
 #include "ubcheck.c"
 
 static ub_os *runos;
+static int    nochld;  // UBHOST_NOCHLD=1: SIGCHLD is not forwarded
 static int    terminal;  // the run is in terminal mode (UB_TERMINAL)
 
-// The signals the forwarder waits for: every one but KILL, STOP and
-// CHLD, the real-time signals too on Linux, as Prospero blocks them. On
+// The signals the forwarder waits for: every one but KILL and STOP (and
+// CHLD under UBHOST_NOCHLD), the real-time signals too on Linux, as
+// Prospero blocks them. On
 // Linux a fault of the host's own kills it even while blocked, so the
 // faults another process sends with kill are forwarded too, as the
 // executable takes them. SIGPIPE and SIGXFSZ the run raises on itself
@@ -64,8 +68,11 @@ static void waitset(sigset_t *set)
     #endif
     for (int sig = 1; sig <= nsig; sig++) {
         switch (sig) {
-        case SIGKILL: case SIGSTOP: case SIGCHLD:
+        case SIGKILL: case SIGSTOP:
             continue;
+        case SIGCHLD:
+            if (nochld) continue;
+            break;
         #if !__linux__
         case SIGILL: case SIGTRAP: case SIGBUS: case SIGFPE: case SIGSEGV:
         case SIGSYS:
@@ -213,10 +220,10 @@ int main(int argc, char **argv)
     signal(SIGPIPE, SIG_IGN);
     signal(SIGXFSZ, SIG_IGN);
     // macOS discards a signal whose default is to ignore it, blocked or
-    // not, unless it is caught: a resize's SIGWINCH, and URG and IO,
+    // not, unless it is caught: a resize's SIGWINCH, URG, IO and CHLD
     // would never reach the forwarder. Those ignored on entry stay so.
     // Programs start with default dispositions regardless.
-    int sigs[] = {SIGWINCH, SIGURG, SIGIO};
+    int sigs[] = {SIGWINCH, SIGURG, SIGIO, SIGCHLD};
     for (int i = 0; i < (int)(sizeof(sigs)/sizeof(*sigs)); i++) {
         if (cmd.sigign>>(sigs[i]-1) & 1) continue;
         struct sigaction sa = {0};
@@ -248,6 +255,8 @@ int main(int argc, char **argv)
         fprintf(stderr, "ubhost: ub_new failed\n");
         return 126;
     }
+    char const *nc = getenv("UBHOST_NOCHLD");
+    nochld = nc && !strcmp(nc, "1");
     sigset_t set;
     waitset(&set);
     pthread_sigmask(SIG_BLOCK, &set, 0);

@@ -806,6 +806,7 @@ static i32 taskwaitproc(Sched *s, Handle proc)
 // job control: it also ends when the program stops (WSTOP|sig).
 static i32 taskwaitstop(Sched *s, Handle proc)
 {
+    if constexpr (LIBMODE) lib_stopwait(s->os, +1);  // it polls for a stop
     for (;;) {
         Io *io = &s->cur->io;
         *io = {};
@@ -813,8 +814,14 @@ static i32 taskwaitstop(Sched *s, Handle proc)
         io->h  = proc;
         taskio(s, io);
         s->cur->failed = 0;
-        if (io->err) return 127;
-        if (!((i32)io->n & WCONT)) return (i32)io->n;
+        if (io->err) {
+            if constexpr (LIBMODE) lib_stopwait(s->os, -1);
+            return 127;
+        }
+        if (!((i32)io->n & WCONT)) {
+            if constexpr (LIBMODE) lib_stopwait(s->os, -1);
+            return (i32)io->n;
+        }
     }
 }
 

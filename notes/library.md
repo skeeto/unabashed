@@ -254,7 +254,9 @@ the records list, without calling the core.
 
 **The host must:**
 - **Not reap children it did not spawn.** A SIGCHLD of SIG_IGN, or
-  SA_NOCLDWAIT, makes `ub_run` return `-UB_ECHILD`.
+  SA_NOCLDWAIT, makes `ub_run` return `-UB_ECHILD`. Nor set
+  SA_NOCLDSTOP: a stop then sends no SIGCHLD, and a foreground wait
+  polls for one every 16 ms.
 - **On macOS, ignore SIGPIPE and SIGXFSZ.** macOS directs both at the
   process, not the thread, so `ub_run` refuses with `-UB_EINVAL`
   otherwise. On Linux the run blocks both in its thread and drains them
@@ -279,9 +281,9 @@ the records list, without calling the core.
   must be brief (see Hooks).
 - **Under `UB_TERMINAL`, lead the terminal's session** with its own
   group in front, pass its own pid as `ub_cmd.pid`, and forward each
-  signal it gets but SIGCHLD, plainly and without delay (see Terminal
-  mode). On macOS, catch SIGWINCH, SIGURG and SIGIO, so that they reach
-  its forwarder.
+  signal it gets, SIGCHLD too, plainly and without delay (see Terminal
+  mode). On macOS, catch SIGWINCH, SIGURG, SIGIO and SIGCHLD, so that
+  they reach its forwarder.
 
 **Threading:**
 - **`ub_run`** blocks its thread until the run ends. Each handle runs
@@ -290,7 +292,11 @@ the records list, without calling the core.
   `UB_TERMINAL` (`-UB_EBUSY`).
 - **`ub_signal` and `ub_cancel`** may be called from any thread, even a
   signal handler or console control handler. They use only atomics and
-  one wake. Sent while no run is active, they apply to the next run, so
+  one wake. A forwarded SIGCHLD only wakes the run, to look for its
+  programs' stops: it sets no signal and runs no CHLD trap (the run
+  reaps its programs and queues those itself). 0.8.0 took it as a
+  signal to the shell (a wait it interrupted returned 145), so a host
+  forwards it only to 0.9.0 and later. Sent while no run is active, they apply to the next run, so
   a host that reuses a handle should not signal it while idle.
 - **`ub_free`** must not race any other call on the handle.
 
@@ -308,14 +314,18 @@ terminal the flag does nothing, and the run is isolated as without it.
 - passes its own pid as `ub_cmd.pid`;
 - forwards each signal it gets with `ub_signal`, plainly (without
   `UB_GROUP`), from a signal thread, as ubcheck's terminal child does
-  (termforward, tools/ubcheck.c), but SIGCHLD: that one is about the
-  host's own children, and the run has no use for it. A HUP too, though
-  the run makes its own of a hangup (below). It forwards without delay:
-  the kernel sends the terminal's ^C to the programs at the same moment
-  (Signals, below).
-- on macOS, catches SIGWINCH, SIGURG and SIGIO with a handler of its
-  own (one that never runs, the signal blocked in every thread). There
-  a signal whose default is to ignore it is discarded when sent,
+  (termforward, tools/ubcheck.c), SIGCHLD too, with SIGCHLD blocked in
+  every thread. A program's stop comes with no exit event, so the run
+  learns of it by that wake. On Linux it is needed (the run blocks
+  SIGCHLD in its own thread, since Linux drops a default SIGCHLD that
+  the thread that forked does not block); without it a foreground wait
+  polls every 16 ms. On macOS the run's kqueue records SIGCHLD itself,
+  and the forward is harmless. A HUP too, though the run makes its own
+  of a hangup (below). It forwards without delay: the kernel sends the
+  terminal's ^C to the programs at the same moment (Signals, below).
+- on macOS, catches SIGWINCH, SIGURG, SIGIO and SIGCHLD with a handler
+  of its own (one that never runs, the signal blocked in every thread).
+  There a signal whose default is to ignore it is discarded when sent,
   blocked or not, so a resize, say, would never reach the forwarder.
 
 `ub_run` returns `-UB_EINVAL` if any of that fails, and `-UB_EBUSY`

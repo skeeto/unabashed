@@ -130,6 +130,9 @@ static CpuTimes threadcpu()
 // Before a run: nothing to take, the epoll gone with the last run
 static void rewatch(Lib *) {}
 
+// SIGCHLD wakes come from the host's forwarding alone (libsignal)
+static void watchchld(Lib *, b32) {}
+
 // The handle's watch descriptor: none until a run's first program
 // (watchkid)
 static i32 newwatch(Lib *)

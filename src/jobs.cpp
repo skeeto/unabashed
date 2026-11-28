@@ -741,6 +741,11 @@ static b32 joinorstop(Shell *sh, Job *j, b32 intr, b32 force = 0)
     Sched *s    = sh->sched;
     Task  *self = s->cur;
     Task  *t    = j->task;
+    b32    stops = 0;  // the library polls for its stop meanwhile
+    if constexpr (LIBMODE) {
+        stops = iswaiter(t) && j->pgid && !force;
+        if (stops) lib_stopwait(sh->os, +1);
+    }
     self->introk = intr;
     for (;;) {
         waiterchange(s, t);
@@ -751,10 +756,16 @@ static b32 joinorstop(Shell *sh, Job *j, b32 intr, b32 force = 0)
         if (intr && self->intr) {
             t->joiner    = 0;
             self->introk = 0;
+            if constexpr (LIBMODE) {
+                if (stops) lib_stopwait(sh->os, -1);
+            }
             return 0;
         }
     }
     self->introk = 0;
+    if constexpr (LIBMODE) {
+        if (stops) lib_stopwait(sh->os, -1);
+    }
     return 1;
 }
 
@@ -1755,8 +1766,19 @@ static i32 waitany(Shell *sh, Arena scratch, Str *ids, iz nids, Str var)
             return st;
         }
         if (!live) return 127;
+        b32 stops = 0;  // the library polls for a stop meanwhile
+        if constexpr (LIBMODE) {
+            stops = fgjobctl(sh);
+            if (stops) lib_stopwait(sh->os, +1);
+        }
         if (!taskwaitany(sh->sched)) {
+            if constexpr (LIBMODE) {
+                if (stops) lib_stopwait(sh->os, -1);
+            }
             return waitintr(sh);
+        }
+        if constexpr (LIBMODE) {
+            if (stops) lib_stopwait(sh->os, -1);
         }
     }
 }

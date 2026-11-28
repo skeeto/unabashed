@@ -32,6 +32,7 @@ static void drainwatch(Lib *l)
     for (i32 n = countof(e); n == countof(e);) {
         n = kevent(l->waitfd, 0, 0, e, countof(e), &zero);
         for (i32 i = 0; i < n; i++) {
+            if (e[i].filter != EVFILT_PROC) continue;  // SIGCHLD's: a wake
             LibKid *k = findkid(l, (i64)e[i].ident);
             if (k) unwatchkid(l, k);
         }
@@ -75,6 +76,19 @@ static b32 blockraised(Lib *)
 }
 
 static void unraise() {}
+
+// In terminal mode, SIGCHLD wakes the run's waits, to look for stops:
+// the kqueue records it whatever thread takes it, unless the host's
+// handler has SA_NOCLDSTOP (then no stop sends it)
+static void watchchld(Lib *l, b32 on)
+{
+    if (l->waitfd<0 || (on && l->nocldstop) || (!on && !l->kqsig)) return;
+    struct kevent e;
+    EV_SET(&e, SIGCHLD, EVFILT_SIGNAL, on ? EV_ADD|EV_CLEAR : EV_DELETE, 0, 0, 0);
+    b32 ok = !kevent(l->waitfd, &e, 1, 0, 0, 0);
+    l->kqsig = on && ok;
+    if (l->kqsig) __atomic_store_n(&l->chldwake, 1, __ATOMIC_RELAXED);
+}
 
 // Before a run: the kqueue's events since the last
 static void rewatch(Lib *l)

@@ -23,7 +23,7 @@
 // fills (ub_config, ub_cmd) zero means the default, or off: a host
 // written for an older version, its structs zeroed, builds and runs as
 // before. Build the host with the header beside the library's source.
-#define UB_VERSION 0x000800
+#define UB_VERSION 0x000900
 
 #ifdef __cplusplus
 extern "C" {
@@ -215,11 +215,13 @@ enum { UB_SHARECONSOLE = 1, UB_SYSROOT = 2 };
 // host leads that terminal's session, its own group in front, and
 // passes its pid as ub_cmd.pid; and -UB_EBUSY while another run in the
 // process has the terminal (one at a time; runs may follow one
-// another). The host forwards each signal it gets, but SIGCHLD, with
-// ub_signal, plainly (without UB_GROUP), from a signal thread, without
-// delay (a program dead of ^C waits up to 250 ms for the host's INT),
-// and on macOS catches SIGWINCH, SIGURG and SIGIO (else discarded
-// unseen). Programs stay in the host's session and group: the
+// another). The host forwards each signal it gets, SIGCHLD too (from
+// 0.9.0), with ub_signal, plainly (without UB_GROUP), from a signal
+// thread, without delay (a program dead of ^C waits up to 250 ms for
+// the host's INT), with SIGCHLD blocked in every thread and its handler
+// without SA_NOCLDSTOP (else a foreground program's stop is polled for
+// every 16 ms), and on macOS catches SIGWINCH, SIGURG, SIGIO and SIGCHLD
+// (else discarded unseen). Programs stay in the host's session and group: the
 // terminal's ^C reaches them from the kernel, so the forwarded INT, QUIT
 // and TSTP reach every level of the run but no program. A hangup seen
 // on the terminal counts as the kernel's SIGHUP to the host, one per
@@ -255,7 +257,10 @@ int    ub_run(ub_os *, ub_cmd const *);
 // (host numbering) to the run, or with UB_GROUP to the run and every
 // program it started, as a terminal would. Under UB_TERMINAL, UB_GROUP
 // says the terminal sent it, which reached the programs already: every
-// level of the run gets it, and no program. 0, or -UB_EINVAL.
+// level of the run gets it, and no program. SIGCHLD only wakes the run,
+// to look for its programs' stops (the run reaps them, and runs CHLD
+// traps, on its own); before 0.9.0 it was a signal to the shell, so
+// forward it only to 0.9.0 and later. 0, or -UB_EINVAL.
 int    ub_signal(ub_os *, int sig);
 
 // From any thread, at any time: end the run promptly, with every

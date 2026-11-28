@@ -385,7 +385,9 @@ typedef struct Case {
     int         status;     // or ANY
     char const *out;        // a substring the output must hold, or null
     double      maxsec;     // 0: no limit
-    int         stopms;     // >0: stop it after so many ms
+    int         stopms;     // >0: stop it after so many ms; <0: send
+                            // stopsig every -stopms ms, as a host
+                            // forwards a signal that keeps coming
     int         stopsig;    // 0: ub_cancel, else ub_signal's sig
     ptrdiff_t   memlimit;
     int         fds;
@@ -516,6 +518,11 @@ typedef struct {
 static void *stopper(void *arg)
 {
     Stopper *s = arg;
+    while (s->ms<0 && !__atomic_load_n(&s->done, __ATOMIC_ACQUIRE)) {
+        ub_signal(s->os, s->sig);
+        usleep((useconds_t)-s->ms*1000);
+    }
+    if (s->ms < 0) return 0;
     for (int i = 0; i < s->ms && !__atomic_load_n(&s->done, __ATOMIC_ACQUIRE); i++) {
         usleep(1000);
     }
@@ -877,6 +884,7 @@ typedef struct {
     int         linger;   // ub_config.linger
     char const *again;    // bash -c this next, on the same handle, with
                           // no terminal (std the null device), status 0
+    int         nochld;   // the host does not forward SIGCHLD
 } TermCase;
 
 static char const termmark[] = "@@ubcheck run end@@";  // on a line of its own
@@ -936,6 +944,10 @@ static TermCase const termcases[] = {
      UB_SIGNALED|130, 0, "sub", {{T_EXPECT, "go"}, {T_DELAY, 0, 100}, {T_WRITE, "\x03"}}},
     {"terminal: kill 0","sleep 9 & kill 0; sleep 1; echo no", UB_SIGNALED|143, 0, "no",
      .nosig = SIGTERM},
+    // The host forwards SIGCHLD: only a wake, as above
+    {"terminal: SIGCHLD forwarded",
+     "n=0; trap 'n=$((n+1))' CHLD; sleep 0.1 & sleep 0.1 & wait; sleep 0.2;"
+     " sleep 0.3 & wait $!; w=$?; echo \"n=$n w=$w\"", 0, "n=4 w=0\r\n"},
     {"terminal: WINCH trap",
      "trap 'echo winch' WINCH; shopt -s checkwinsize; echo go; sleep 0.5; echo \"cols $COLUMNS\"",
      0, "winch\r\ncols 111", 0, {{T_EXPECT, "go"}, {T_RESIZE, 0, 33111}}},
@@ -1038,6 +1050,7 @@ static ub_os *termos;         // the run in progress (atomic)
 static long   termsigs[32];   // the signals the forwarder got (atomic)
 static int    termhupdelay;   // the case's hupdelay
 static int    termintdelay;   // and intdelay
+static int    termnochld;     // the case's nochld
 
 static void *termforward(void *arg)
 {
@@ -1065,7 +1078,7 @@ static void *termforward(void *arg)
             usleep((useconds_t)termintdelay*1000);
         }
         ub_os *os = __atomic_load_n(&termos, __ATOMIC_ACQUIRE);
-        if (os && sig!=SIGCHLD) ub_signal(os, sig);
+        if (os && !(sig==SIGCHLD && termnochld)) ub_signal(os, sig);
     }
     return 0;
 }
@@ -1427,6 +1440,7 @@ static int termchild(char *argv0, int idx, int quick)
     reapkids = 1;
     termhupdelay = c->hupdelay;
     termintdelay = c->intdelay;
+    termnochld   = c->nochld;
     fcntl(3, F_SETFD, FD_CLOEXEC);
     fcntl(4, F_SETFD, FD_CLOEXEC);
     if (c->other) fcntl(5, F_SETFD, FD_CLOEXEC);
@@ -1438,12 +1452,13 @@ static int termchild(char *argv0, int idx, int quick)
     signal(SIGXFSZ, SIG_IGN);
     // macOS discards a signal whose default is to ignore it, blocked or
     // not, unless it is caught: so a resize's SIGWINCH, which the
-    // forwarder would never see, and URG and IO
+    // forwarder would never see, and URG, IO and CHLD
     struct sigaction sa = {0};
     sa.sa_handler = caught;
     sigaction(SIGWINCH, &sa, 0);
     sigaction(SIGURG, &sa, 0);
     sigaction(SIGIO, &sa, 0);
+    sigaction(SIGCHLD, &sa, 0);
     #endif
     sigset_t all;
     sigfillset(&all);
@@ -1921,6 +1936,12 @@ static int check(char *argv0, int quick)
         {"terminal: refused, no leader", "true", -UB_EINVAL, .pty = 1, .flags = UB_TERMINAL},
         {"bad pid", "true", -UB_EINVAL, 0, 0, 0, 0, 0, 0, (int64_t)1<<22},
         {"SIGCHLD ignored", "true", -UB_ECHILD, 0, 0, 0, 0, 0, 0, 0, 1},
+        // A forwarded SIGCHLD only wakes the run: the core's own CHLD
+        // traps, one per child, and no wait interrupted (145)
+        {"SIGCHLD forwarded",
+         "n=0; trap 'n=$((n+1))' CHLD; sleep 0.1 & sleep 0.1 & wait; sleep 0.2;"
+         " sleep 0.3 & wait $!; w=$?; echo \"n=$n w=$w\"", 0, "n=4 w=0\n",
+         .stopms = -2, .stopsig = SIGCHLD},
         {"-n: syntax error", "echo ok; if", 2,
          "syntax error: unexpected end of file", .opt = "-n", .notout = "ok\n"},
         {"-n: unexpected token", "case x in esac; echo )", 2,

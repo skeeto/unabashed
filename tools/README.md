@@ -160,7 +160,9 @@ two flaky under load. `UBHOST_TERM=1` makes ubhost ask for
 the library refuses, as when ubhost does not lead the session, fails
 with status 126), and `UBHOST_TERM=0` never (a script's `env
 UBHOST_TERM=0` line, say). The run itself does not see the variable, so
-a nested ubhost decides anew.
+a nested ubhost decides anew. ubhost forwards SIGCHLD, as Prospero does, so that the
+run sees a program's stop at once; `UBHOST_NOCHLD=1` stops that, to
+try the run's 16 ms poll.
 
 Three directives are for ptyrun alone, and the vos skips a script with
 any of them ("pty only"). `wait` ends the keys: ptyrun draws the
