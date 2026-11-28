@@ -1,0 +1,18 @@
+# exec ends job control before it starts the program, as bash's
+# end_job_control: a stopped job is ended even though the exec then
+# fails. Job control then comes back (restart_job_control), so ^Z still
+# stops a job.
+size 24 60
+rc PS1='$ '
+keys sleep 30\r
+pause 300
+keys \C-z
+pause 300
+keys exec /nonexistent/x; sleep .3\r
+pause 600
+keys sleep 30\r
+pause 300
+keys \C-z
+pause 300
+keys echo "s $?"\r
+snap

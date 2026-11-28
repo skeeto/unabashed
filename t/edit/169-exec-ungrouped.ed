@@ -1,0 +1,11 @@
+# An interactive exec's program starts in the shell's group, as bash's
+# exec'd program: there ^Z is discarded, the group being orphaned under
+# ptyrun, and the program's status is the shell's (pty only: the wait
+# line)
+size 24 60
+rc PS1='$ '
+keys exec /bin/sh -c 'sleep 2; exit 7'\r
+pause 300
+keys \C-z
+pause 300
+wait

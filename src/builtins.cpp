@@ -3,6 +3,9 @@
 
 static void histoption(Shell *, i32 opt, b32 on);  // history.cpp
 static void histsave(Shell *);                     // history.cpp
+static void execjobctloff(Shell *);                // jobs.cpp
+static void jobctlon(Shell *);                     // jobs.cpp
+static void updatesigmode(Shell *, i32 sig);       // trap.cpp
 static b32  exitwarning(Shell *);                  // jobs.cpp
 
 static Str helpsynopsis(Shell *, Str name);  // help.cpp
@@ -4458,9 +4461,11 @@ static i32 b_exec(Shell *sh, Str *args, iz nargs, Arena scratch)
     if (argv0.data) argv[0] = argv0;
     if (login) argv[0] = concat(&scratch, "-", argv[0]);
 
-    i32 status = 127;
-    b32 failed = 1;
-    b32 tried  = 0;  // found: a failure ends the shell as a failed execve
+    i32 status  = 127;
+    b32 failed  = 1;
+    b32 tried   = 0;  // found: a failure ends the shell as a failed execve
+    b32 jobctl  = sh->jobctl;  // job control comes back if the exec fails
+    b32 ttydflt = 0;
     if (!haspath(sh, name) && !(found = pathlookup(sh, &scratch, name)).data) {
         Stat st = pathstat(sh, scratch, name, 1);
         if (!st.err && st.type==FT_DIR) {
@@ -4474,8 +4479,19 @@ static i32 b_exec(Shell *sh, Str *args, iz nargs, Arena scratch)
     } else {
         if (!found.data) found = name;
         tried = 1;
-        // As bash, once the name is found, whatever then fails
+        // As bash, once the name is found, whatever then fails: the
+        // history is saved, job control ends, and the program (and, as
+        // it waits, the shell) gets TSTP, TTIN and TTOU as on entry
         if (sh->interactive && !sh->subshell) histsave(sh);
+        execjobctloff(sh);
+        ttydflt = sh->interactive || jobctl;
+        if (ttydflt) {
+            sh->exectty = 1;
+            for (i32 sig = 20; sig <= 22; sig++) {
+                b32 ign = ((sh->hardign|sh->entryign) & sigbit(sig)) != 0;
+                os_sigmode(sh->os, sig, ign ? SIGM_IGNORE : SIGM_DEFAULT);
+            }
+        }
         // As bash, but not in a ( )'s child, which counts as a level
         if (!clear && !sh->inplace.paren) env = lowershlvl(sh, &scratch, env, 0);
         Str  full = absolute(sh, &scratch, found);
@@ -4499,7 +4515,12 @@ static i32 b_exec(Shell *sh, Str *args, iz nargs, Arena scratch)
             sh->execing = 0;
         }
     }
+    if (ttydflt) {
+        sh->exectty = 0;
+        for (i32 sig = 20; sig <= 22; sig++) updatesigmode(sh, sig);
+    }
     if (failed && ((sh->shopt[S_EXECFAIL] && !sh->subshell) || sh->interactive)) {
+        if (jobctl && !sh->subshell) jobctlon(sh);  // as bash's restart_job_control
         if (tried && !clear && !sh->inplace.paren) {
             // bash lowered SHLVL for it and raises it again, exported
             Slice<Str> lowered = lowershlvl(sh, &scratch, {}, 0);

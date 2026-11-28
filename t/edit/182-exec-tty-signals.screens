@@ -1,0 +1,9 @@
+== snap 1
+$ trap '' TSTP USR1
+$ exec /bin/sh -c 'm=0x$(/bin/sed -n "s/^SigIgn:[[:space:]]*
+//p" /proc/self/status); echo usr1=$((m>>9&1)) tstp=$((m>>19
+&1))'
+usr1=1 tstp=0
+
+@ 5,0
+== exited: status 0

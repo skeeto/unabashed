@@ -1018,6 +1018,8 @@ struct Shell {
     b32      exitcalled;   // the exit builtin: EXIT trap in the function
     b32      exitpops;     // and the parses it leaves undo theirs (exitunwind)
     b32      execing;      // exec's program may replace the process
+    b32      exectty;      // exec's program gets TSTP TTIN TTOU as the
+                           // shell had them on entry (default_tty_job_signals)
     i32      errexited;    // set -e is ending this level: ERREXIT_*
     Undo    *errundo;      // the redirections that stay for the EXIT trap
     b32      fatalnest;    // a fatal error (or exit) left eval, source, a trap

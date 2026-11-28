@@ -1,0 +1,8 @@
+# exec gives its program TSTP, TTIN and TTOU as the shell had them on
+# entry, even when trapped or set to '' (bash's default_tty_job_signals);
+# other ignored signals stay ignored (pty only: /proc)
+size 24 60
+rc PS1='$ '
+keys trap '' TSTP USR1\r
+keys exec /bin/sh -c 'm=0x$(/bin/sed -n "s/^SigIgn:[[:space:]]*//p" /proc/self/status); echo usr1=$((m>>9&1)) tstp=$((m>>19&1))'\r
+wait

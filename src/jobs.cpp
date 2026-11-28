@@ -217,18 +217,21 @@ static void jobctlon(Shell *sh)
     }
 }
 
-// As the shell exits: an interactive shell's stopped jobs are ended
-// (TERM, then CONT to act on it), and the group and terminal it started
-// with restored.
-static void jobctloff(Shell *sh)
+// Stopped jobs are ended: TERM, then CONT to act on it.
+static void endstopped(Shell *sh)
 {
-    if (sh->subshell || !sh->shellpgid) return;
-    for (Job *j = sh->jobs; sh->interactive && j && ownjob(sh, j); j = j->next) {
+    for (Job *j = sh->jobs; j && ownjob(sh, j); j = j->next) {
         if (j->stopped && !j->done && j->pgid) {
             os_kill(sh->os, -j->pgid, 15);
             os_kill(sh->os, -j->pgid, 18);
         }
     }
+}
+
+// The group and terminal the shell started with restored, and job
+// control's terminal let go.
+static void jobctlrestore(Shell *sh)
+{
     if (sh->shellpgid != sh->startpgid) {
         if (sh->jctty != BADHANDLE) os_tcpgrp(sh->os, sh->jctty, sh->startpgid);
         os_setpgid(sh->os, 0, sh->startpgid);
@@ -236,6 +239,25 @@ static void jobctloff(Shell *sh)
     if (sh->jctty != BADHANDLE) os_close(sh->os, sh->jctty);
     sh->jctty     = BADHANDLE;
     sh->shellpgid = 0;
+}
+
+// As the shell exits: an interactive shell's stopped jobs are ended,
+// and the group and terminal it started with restored.
+static void jobctloff(Shell *sh)
+{
+    if (sh->subshell || !sh->shellpgid) return;
+    if (sh->interactive) endstopped(sh);
+    jobctlrestore(sh);
+}
+
+// Before exec's program, as bash's end_job_control: under job control
+// the stopped jobs are ended, even if the exec then fails, and the
+// group and terminal go back as at exit.
+static void execjobctloff(Shell *sh)
+{
+    if (sh->subshell) return;
+    if (sh->jobctl) endstopped(sh);
+    if (sh->shellpgid) jobctlrestore(sh);
 }
 
 // The table

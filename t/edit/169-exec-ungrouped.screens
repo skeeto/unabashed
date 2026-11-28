@@ -1,0 +1,5 @@
+== snap 1
+$ exec /bin/sh -c 'sleep 2; exit 7'
+^Z
+@ 1,2
+== exited: status 7

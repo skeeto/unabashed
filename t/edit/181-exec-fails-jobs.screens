@@ -1,0 +1,28 @@
+== snap 1
+$ sleep 30
+^Z
+[1]+  Stopped                    sleep 30
+$ exec /nonexistent/x; sleep .3
+bash: /nonexistent/x: No such file or directory
+[1]+  Terminated                 sleep 30
+$ sleep 30
+^Z
+[1]+  Stopped                    sleep 30
+$ echo "s $?"
+s 148
+$
+@ 11,2
+== snap 2
+$ sleep 30
+^Z
+[1]+  Stopped                    sleep 30
+$ exec /nonexistent/x; sleep .3
+bash: /nonexistent/x: No such file or directory
+[1]+  Terminated                 sleep 30
+$ sleep 30
+^Z
+[1]+  Stopped                    sleep 30
+$ echo "s $?"
+s 148
+$
+@ 11,2

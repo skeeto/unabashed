@@ -118,6 +118,7 @@ static u64 ignoredsigs(Shell *sh)
     for (i32 sig = 1; (sh->traps || sh->asyncign) && sig < NSIGNAL; sig++) {
         if (trapignored(sh, sig)) m |= (u64)1 << (sig-1);
     }
+    if (sh->exectty) m &= ~((u64)7<<19 & ~(sh->hardign|sh->entryign));
     return m;
 }
 
@@ -3203,6 +3204,7 @@ static i32 runexternal(Shell *sh, Arena a, Str *argv, iz argc, Slice<Str> env,
         sh->pid  = sh->bashpid;
         sh->ppid = sh->parentpid;
         sh->inplacenow   = 0;
+        sh->exectty      = 0;
         sh->inplace.node = 0;
         sh->jobs   = 0;
         sh->curjob = sh->prevjob = 0;
