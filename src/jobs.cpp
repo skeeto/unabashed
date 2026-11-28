@@ -1272,7 +1272,13 @@ static void runasync1(Shell *sh, Node *n, Arena scratch)
     if (directbg(sh, scratch, n, nullin)) {
         u64 ign = sh->asyncign;
         if (!grouped) sh->asyncign |= (u64)1<<1 | (u64)1<<2;  // INT, QUIT
+        // as bash's forked child: DEBUG already ran, and a failure ends
+        // the job alone, with no ERR or set -e here
+        sh->debugdone = debugged;
+        sh->forked    = 1;
         Handle proc = spawndirect(sh, n, in, 0, scratch, &status, &retry, 0);
+        sh->debugdone = 0;
+        sh->forked    = 0;
         sh->asyncign = ign;
         traced = retry;
         pid = sh->childpid;
