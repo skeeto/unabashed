@@ -162,8 +162,13 @@ with status 126), and `UBHOST_TERM=0` never (a script's `env
 UBHOST_TERM=0` line, say). The run itself does not see the variable, so
 a nested ubhost decides anew.
 
-Two directives are for ptyrun alone, and the vos skips a script with
-either ("pty only"). `hangup` takes a last snapshot, closes the pty's
+Three directives are for ptyrun alone, and the vos skips a script with
+any of them ("pty only"). `wait` ends the keys: ptyrun draws the
+shell's output for up to ten seconds until it exits, even while a job
+still holds the pty, then takes the last snapshot and records `==
+exited: status N` (or `signal N`, or `still running` before it kills
+the shell). The keys also end there if the shell exits earlier.
+`hangup` takes a last snapshot, closes the pty's
 master (the kernel's HUP to the session), waits up to ten seconds for
 the shell and records `== exited: signal N` (or `status N`). Each
 `after CMD` line runs in `/bin/sh -c` once the shell is gone, its

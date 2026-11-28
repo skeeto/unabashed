@@ -14,9 +14,13 @@
 // shell exits, whichever comes first, as in the vos. A hangup closes
 // the pty's master after a last snapshot, waits for the shell and
 // prints how it ended ("== exited: status N" or "== exited: signal
-// N"). Then each after line runs, in /bin/sh -c, its output following
-// "== after CMD". Output on stdout is a .screens file. Meant for the
-// oracle container (tools/edrecord).
+// N"). In a script with a wait line the keys end there, or earlier
+// when the shell's side closes; then the shell has ten seconds to
+// exit, its output drawn meanwhile (a job may still hold the pty),
+// before the last snapshot and its status. Then each after line runs,
+// in /bin/sh -c, its output following "== after CMD". Output on
+// stdout is a .screens file. Meant for the oracle container
+// (tools/edrecord).
 //
 // This is free and unencumbered software released into the public domain.
 #include <errno.h>
@@ -212,7 +216,8 @@ int main(int argc, char **argv)
 
     pump(QUIET_MS, 1);
     b32 hungup = 0;
-    for (iz i = 0; i<ed.nkeys && !exited && !hungup; i++) {
+    b32 waited = 0;
+    for (iz i = 0; i<ed.nkeys && !exited && !hungup && !waited; i++) {
         VKey *k = ed.keys + i;
         switch (k->kind) {
         case VKEY_TEXT:
@@ -239,6 +244,9 @@ int main(int argc, char **argv)
             close(master);  // the kernel's HUP to the session
             hungup = 1;
             break;
+        case VKEY_WAIT:
+            waited = 1;
+            break;
         }
     }
     i32 status = 0;
@@ -248,6 +256,23 @@ int main(int argc, char **argv)
         for (i64 end = nowms()+10000; !(r = waitpid(pid, &status, WNOHANG)) && nowms()<end;) {
             usleep(10000);
         }
+        if (r == pid) {
+            report(status);
+        } else {
+            printf("== exited: still running\n");
+            kill(pid, SIGKILL);
+            waitpid(pid, &status, 0);
+        }
+    } else if (ed.wait) {
+        // Ten seconds for the shell to exit, drawing what it writes; a
+        // job may hold the pty past it, so EIO need not come
+        pid_t r = 0;
+        for (i64 end = nowms()+10000; !(r = waitpid(pid, &status, WNOHANG)) && nowms()<end;) {
+            pump(10, 0);
+            if (exited) usleep(10000);
+        }
+        pump(QUIET_MS, 0);
+        snap(a);
         if (r == pid) {
             report(status);
         } else {
