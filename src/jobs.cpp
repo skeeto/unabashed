@@ -192,8 +192,16 @@ static b32 fgjobctl(Shell *sh)
 // when the shell's group holds it. An interactive shell leads a group
 // of its own and takes the terminal; a script stays in its group, as
 // bash.
+static void libjobctlon(Shell *, b32 startup);
+
 static void jobctlon(Shell *sh)
 {
+    if constexpr (LIBMODE) {
+        if (!sh->win32 && interactivetop(sh)) {
+            libjobctlon(sh, 0);
+            return;
+        }
+    }
     if (sh->subshell || !sh->startpgid || sh->shellpgid) return;
     sh->shellpgid = sh->startpgid;
     sh->jctty     = BADHANDLE;
@@ -214,6 +222,70 @@ static void jobctlon(Shell *sh)
     sh->jctty = os_dup(sh->os, tty);
     if (interactivetop(sh)) {
         for (i32 sig = 20; sig <= 22; sig++) updatesigmode(sh, sig);
+    }
+}
+
+// jobctlon at a library run's interactive top, where the shell is the
+// host, which leads its group and session (startpgid is its pid): job
+// control needs the terminal, with the host's group in front. Without
+// it, monitor goes off and the shell says so, as bash's
+// initialize_job_control at startup, else as its set -m.
+static void libjobctlon(Shell *sh, b32 startup)
+{
+    if (!sh->startpgid || sh->shellpgid) return;
+    Handle tty = BADHANDLE;
+    for (i32 fd = 2; fd >= 0; fd -= 2) {
+        File *f = fd<sh->fds->top ? sh->fds->fd[fd] : 0;
+        if (f && f->kind==F_OS && os_isatty(sh->os, f->h)) {
+            tty = f->h;
+            break;
+        }
+    }
+    i64 front = tty==BADHANDLE ? -E_NOTTY : os_tcpgrp(sh->os, tty, 0);
+    i32 err   = front<0 ? (i32)-front : 0;
+    if (front == sh->startpgid) {
+        sh->jctty = os_dup(sh->os, tty);
+        if (sh->jctty != BADHANDLE) {
+            sh->shellpgid = sh->startpgid;
+            for (i32 sig = 20; sig <= 22; sig++) updatesigmode(sh, sig);
+            return;
+        }
+        err   = E_BADF;
+        front = -1;
+    }
+    sh->jctty          = BADHANDLE;
+    sh->jobctl         = 0;
+    sh->opt[O_MONITOR] = 0;
+
+    Arena scratch = *scratchat(sh, sh->capdepth+1);
+    Str   name    = progbase(sh->shellname);
+    Buf   b(&scratch, 128);
+    if (startup && front>=0 && front!=sh->startpgid) {
+        print(&b, name);
+        print(&b, ": initialize_job_control: no job control in background\n");
+    } else {
+        if (startup) {
+            print(&b, name);
+            print(&b, ": cannot set terminal process group (");
+            print(&b, front<0 ? -1 : front);
+            print(&b, "): ");
+            print(&b, errtext(err));
+            putbyte(&b, '\n');
+        }
+        print(&b, name);
+        print(&b, ": no job control in this shell\n");
+    }
+    fdwrite(sh, 2, finish(&b));
+}
+
+// Before a library run's interactive top reads a line under job
+// control, the terminal back with the shell's group, as bash's
+// yy_readline_get: a backstop for any path that left it with a job.
+static void tcreclaim(Shell *sh)
+{
+    if (!interactivetop(sh) || !sh->shellpgid || sh->jctty==BADHANDLE) return;
+    if (os_tcpgrp(sh->os, sh->jctty, 0) != sh->shellpgid) {
+        os_tcpgrp(sh->os, sh->jctty, sh->shellpgid);
     }
 }
 
@@ -246,7 +318,7 @@ static void jobctlrestore(Shell *sh)
 static void jobctloff(Shell *sh)
 {
     if (sh->subshell || !sh->shellpgid) return;
-    if (sh->interactive) endstopped(sh);
+    if (sh->interactive || (LIBMODE && sh->jobctl)) endstopped(sh);
     jobctlrestore(sh);
 }
 
@@ -2217,6 +2289,11 @@ static i32 b_suspend(Shell *sh, Str *args, iz nargs, Arena scratch)
     }
     if (sh->login && !force) {
         builtinerror(sh, scratch, "suspend", "cannot suspend a login shell");
+        return 1;
+    }
+    if constexpr (LIBMODE) {
+        // Its group is the host's, which must not stop
+        builtinerror(sh, scratch, "suspend", "cannot suspend a session leader");
         return 1;
     }
     // As bash, the shell's whole group stops; continued, it takes the

@@ -1309,6 +1309,15 @@ static i32 killpid(Shell *sh, i64 pid, i32 sig)
             (sig==19 || (!trapignored(p->sh, sig) && !trapset(p->sh, sig)))) {
         // A stop signal to the process itself that stops it: the
         // kernel's to act on. A trapped or ignored one is the shell's.
+        if constexpr (LIBMODE) {
+            // In a terminal run the process is the host's, which must
+            // not stop: the interactive shell takes TSTP, TTIN and TTOU
+            // as bash's ignores them, and STOP stays refused
+            if (sig!=19 && interactivetop(sh) && sh->startpgid) {
+                sigsend(sh, p, sig);
+                return 0;
+            }
+        }
         return os_kill(sh->os, pid, sig);
     }
     if (p) {

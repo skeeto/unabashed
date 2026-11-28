@@ -1343,6 +1343,9 @@ static b32 fillline(void *ctx, Lexer *L)
     b32 seekable = f && f->kind==F_OS && os_seek(sh->os, f->h, 0, 1)>=0;
     // As bash, which prints them as it parses: before the next prompt
     if (sh->interactive) reportmessages(sh, L);
+    if constexpr (LIBMODE) {
+        if (sh->interactive) tcreclaim(sh);
+    }
     if (sh->interactive && L->newunit) {
         in->tmout = tmoutdeadline(sh);
         if (sh->jobs) notifyprompt(sh, *scratchat(sh, sh->capdepth+1), 0);
@@ -1952,6 +1955,19 @@ static void startnojobctl(Shell *sh, Arena scratch, OsInfo *info, b32 busybox)
     fdwrite(sh, 2, finish(&b));
 }
 
+// Monitor at startup in a library run: at the interactive top, job
+// control that can't be had is said as bash's initialize_job_control.
+static void startjobctl(Shell *sh)
+{
+    if (!sh->opt[O_MONITOR]) return;
+    if (sh->win32 || !interactivetop(sh)) {
+        histoption(sh, O_MONITOR, 1);
+        return;
+    }
+    sh->jobctl = 1;
+    libjobctlon(sh, 1);
+}
+
 static i32 sh_main(Os *os, OsInfo *osinfo)
 {
     if (osvtable(os)->version != OSVTABLE_VERSION) {
@@ -2256,7 +2272,11 @@ static i32 sh_main(Os *os, OsInfo *osinfo)
             startoption(sh, scratch, 'O', shopts[k]=="-", &shopts[k+1]);
         }
         if constexpr (LIBMODE) startnojobctl(sh, scratch, info, st.busybox);
-        if (sh->opt[O_MONITOR]) histoption(sh, O_MONITOR, 1);
+        if constexpr (LIBMODE) {
+            startjobctl(sh);
+        } else if (sh->opt[O_MONITOR]) {
+            histoption(sh, O_MONITOR, 1);
+        }
 
         // $0 and the positional parameters, then the startup files
         Str file = {};
