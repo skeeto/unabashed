@@ -45,6 +45,8 @@ struct LibKid {
     i32       wstatus; // while held: its wait status
     b32       termed;  // its group was sent SIGTERM (a group signal)
     u32       ttysig[2];  // Lib.ttysig as it started (terminal mode)
+    i64       pgid;    // terminal mode: its job's group, 0 the host's
+    b32       stopped; // last seen stopped (lib_wait4)
 };
 
 // A program reaped and not held is forgotten: its pid, and so its
@@ -689,47 +691,56 @@ static pid_t lib_wait4(pid_t pid, i32 *status, i32 flags, struct rusage *ru)
         return pid;
     }
 
-    siginfo_t si = {};
-    #if __linux__ && __LP64__
-    // The system call fills in rusage, as wait4 would; glibc's does not
-    b32  owed = 0;
-    long r    = syscall(SYS_waitid, P_PID, (long)pid, &si, WEXITED|WNOHANG|WNOWAIT, ru);
-    #else
-    b32  owed = 1;
-    long r    = waitid(P_PID, (id_t)pid, &si, WEXITED|WNOHANG|WNOWAIT);
-    #endif
-    if (r < 0) return -1;
-    if (si.si_pid == pid) {
-        *status = wstatusof(&si);
-        if (owed && alone(pid)) {
-            // Nothing else holds the group's id: reaped now, its time
-            // counted at once
-            return wait4(pid, status, WNOHANG, ru);
-        }
-        if (l->nheld == MAXHELD) {
-            for (i32 i = 0; i < l->nkids; i++) {
-                if (l->kids[i].held) {
-                    release(l, l->kids+i);
-                    break;
+    // Linux: the stop look fails with ECHILD for a program that became
+    // a zombie after the first look, which is then taken again
+    for (i32 pass = 0;; pass++) {
+        siginfo_t si = {};
+        #if __linux__ && __LP64__
+        // The system call fills in rusage, as wait4 would; glibc's does not
+        b32  owed = 0;
+        long r    = syscall(SYS_waitid, P_PID, (long)pid, &si, WEXITED|WNOHANG|WNOWAIT, ru);
+        #else
+        b32  owed = 1;
+        long r    = waitid(P_PID, (id_t)pid, &si, WEXITED|WNOHANG|WNOWAIT);
+        #endif
+        if (r < 0) return -1;
+        if (si.si_pid == pid) {
+            *status = wstatusof(&si);
+            if (owed && alone(pid)) {
+                // Nothing else holds the group's id: reaped now, its time
+                // counted at once
+                return wait4(pid, status, WNOHANG, ru);
+            }
+            if (l->nheld == MAXHELD) {
+                for (i32 i = 0; i < l->nkids; i++) {
+                    if (l->kids[i].held) {
+                        release(l, l->kids+i);
+                        break;
+                    }
                 }
             }
+            k->held    = 1;
+            k->owed    = owed;
+            k->wstatus = *status;
+            l->nheld++;
+            return pid;
         }
-        k->held    = 1;
-        k->owed    = owed;
-        k->wstatus = *status;
-        l->nheld++;
+
+        if (!(flags & WUNTRACED)) return 0;
+        si = {};
+        do {
+            r = waitid(P_PID, (id_t)pid, &si, WSTOPPED|WCONTINUED|WNOHANG);
+        } while (r<0 && errno==EINTR);
+        if (r<0 && errno==ECHILD) {
+            if (!pass) continue;
+            return 0;
+        }
+        if (r < 0) return -1;
+        if (si.si_pid != pid) return 0;
+        k->stopped = si.si_code==CLD_STOPPED || si.si_code==CLD_TRAPPED;
+        *status = wstatusof(&si);
         return pid;
     }
-
-    if (!(flags & WUNTRACED)) return 0;
-    si = {};
-    do {
-        r = waitid(P_PID, (id_t)pid, &si, WSTOPPED|WCONTINUED|WNOHANG);
-    } while (r<0 && errno==EINTR);
-    if (r < 0) return -1;
-    if (si.si_pid != pid) return 0;
-    *status = wstatusof(&si);
-    return pid;
 }
 
 // Room for one more: reaped programs' groups are forgotten, oldest
@@ -823,6 +834,7 @@ static Spawned libspawn(Os *os, Arena scratch, Spawn *s)
         LibKid *k = l->kids + l->nkids++;
         *k        = {};
         k->pid    = r.pid;
+        k->pgid   = !l->term ? 0 : s->pgid<0 ? r.pid : s->pgid;
         for (i32 i = 0; i < 2; i++) {
             k->ttysig[i] = __atomic_load_n(l->ttysig+i, __ATOMIC_ACQUIRE);
         }
