@@ -697,11 +697,9 @@ ignored on entry. The suites run through it:
 
 Anything failing beyond tools/ubhost.expect is a bug. Three tests are
 flaky for the executable too: t/exec/931 under the parallel run's load,
-t/exec/1113's merged order, and t/win32/015 on XP; t/exec/892 fails for
-it too where the container's soft core limit is 0 (recorded unlimited);
-t/edit/097 and 099 are flaky through ubhost
-under load (a resize's WINCH by the signal thread, behind the next
-keys).
+t/exec/1113's merged order, and t/win32/015 on XP; t/edit/097 and 099
+are flaky through ubhost under load (a resize's WINCH by the signal
+thread, behind the next keys).
 
 **`ubhost --check [--quick]`** snapshots the host, runs each case
 several times after a warm-up, and compares the snapshots by identity:

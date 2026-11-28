@@ -49,7 +49,8 @@ looks like this:
 - stdin is `/dev/null`
 - `env -i LANG=C TZ=UTC HOME=/home/oracle PATH=/usr/local/bin:/opt/fakes/bin`,
   so external commands are bash's helpers or the fakes, never coreutils
-- uid 1000, hostname `oracle`, umask 022, `ulimit -n` 1024
+- uid 1000, hostname `oracle`, umask 022, `ulimit -n` 1024, `ulimit -c`
+  unlimited (soft and hard: the daemon's default soft core limit may be 0)
 - `--network none`, `--read-only`, all capabilities dropped
 - at most 256 processes and 1 GiB of memory, tmpfs included, so that
   a runaway script cannot take the machine's memory

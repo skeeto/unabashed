@@ -115,5 +115,4 @@ t/posix/012-job-fifo-writes.sh      the job's open of a FIFO with no reader bloc
 # Flaky for the executable too, not the library's
 t/exec/931-setlocale-programs.sh    fails only under the parallel run's load
 t/exec/1113-subshell-start-line.sh  a stage's stderr against cat's output of its stdout, merged
-t/exec/892-ulimit.sh                the oracle container's soft core limit is now 0 (recorded unlimited)
 t/win32/015-fds.sh                  XP: busybox diff's stat of a procsub bridge

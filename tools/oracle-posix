@@ -126,7 +126,7 @@ docker run -i --rm --init --network none --read-only \
     --workdir /home/oracle --user oracle --hostname oracle \
     --cap-drop ALL --security-opt no-new-privileges \
     --pids-limit 512 --memory 2g --memory-swap 2g \
-    --ulimit nofile=1024:1024 \
+    --ulimit nofile=1024:1024 --ulimit core=-1:-1 \
     --volume="$shell:/opt/under/bash:ro" \
     --volume="$tarball:/opt/src/bash-5.3.tar.gz:ro" \
     -e ORACLE_TIMEOUT="$limit" -e ORACLE_VERBOSE="$verbose" \

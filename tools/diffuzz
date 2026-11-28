@@ -210,6 +210,7 @@ container() {
         --workdir / --user oracle --hostname oracle \
         --cap-drop ALL --security-opt no-new-privileges \
         --pids-limit 256 --memory 1g --ulimit nofile=1024:1024 \
+        --ulimit core=-1:-1 \
         --volume="$dir/bin":/fz:ro ${mount:+"$mount"} ${cmount:+"$cmount"} \
         -e LIMIT="$limit" -e CAND="${cands:+1}" "$image" /bin/sh /fz/run "$@" || true
     kill $watchdog 2>/dev/null || true

@@ -1,4 +1,4 @@
-== stdout 2826
+== stdout 2842
 ## ulimit -f 3; ulimit -f; ulimit -Sf; ulimit -Hf; set -o posix; ulimit -f; ulimit -Hf
 3
 3
@@ -100,16 +100,16 @@ bash: line 24: ulimit: 08x: invalid octal number
 bash: line 24: ulimit: 0x10: invalid hex number
 bash: line 24: ulimit: 1a: invalid number
 1
-core file size              (blocks, -c) 0
+core file size              (blocks, -c) unlimited
 file size                   (blocks, -f) unlimited
 pipe size                (512 bytes, -p) 8
-core file size              (blocks, -c) 0
+core file size              (blocks, -c) unlimited
 file size                   (blocks, -f) unlimited
 pipe size                (512 bytes, -p) 8
 
 == stderr 0
 
-== merged 2826
+== merged 2842
 ## ulimit -f 3; ulimit -f; ulimit -Sf; ulimit -Hf; set -o posix; ulimit -f; ulimit -Hf
 3
 3
@@ -211,10 +211,10 @@ bash: line 24: ulimit: 08x: invalid octal number
 bash: line 24: ulimit: 0x10: invalid hex number
 bash: line 24: ulimit: 1a: invalid number
 1
-core file size              (blocks, -c) 0
+core file size              (blocks, -c) unlimited
 file size                   (blocks, -f) unlimited
 pipe size                (512 bytes, -p) 8
-core file size              (blocks, -c) 0
+core file size              (blocks, -c) unlimited
 file size                   (blocks, -f) unlimited
 pipe size                (512 bytes, -p) 8
 

@@ -61,7 +61,7 @@ for script; do
         --workdir /home/oracle --user oracle --hostname oracle \
         --cap-drop ALL --security-opt no-new-privileges \
         --pids-limit 256 --memory 1g --memory-swap 1g \
-        --ulimit nofile=1024:1024 \
+        --ulimit nofile=1024:1024 --ulimit core=-1:-1 \
         --volume="$ptyrun:/opt/ptyrun:ro" ${mount:+"$mount"} ${bc:+"$bc"} \
         -e HOME=/home/oracle "$image" /opt/ptyrun "$shell" - \
         <"$script" >"$tmp"
