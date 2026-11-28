@@ -1,0 +1,20 @@
+== snap 1
+$ sleep 9
+^Z
+[1]+  Stopped                    sleep 9
+$ kill %1 && sleep .3
+[1]+  Terminated                 sleep 9
+$ jobs; echo end
+end
+$
+@ 7,2
+== snap 2
+$ sleep 9
+^Z
+[1]+  Stopped                    sleep 9
+$ kill %1 && sleep .3
+[1]+  Terminated                 sleep 9
+$ jobs; echo end
+end
+$
+@ 7,2

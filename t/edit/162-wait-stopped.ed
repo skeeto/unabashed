@@ -1,0 +1,13 @@
+# wait for a stopped job returns at once with its stop's status
+size 24 60
+rc PS1='$ '
+keys sleep 9\r
+pause 300
+keys \C-z
+pause 300
+keys wait %1\r
+pause 300
+keys echo w=$?\r
+keys kill %1 && sleep .3\r
+pause 600
+snap

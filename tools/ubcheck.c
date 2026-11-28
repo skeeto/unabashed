@@ -856,7 +856,7 @@ enum {
     T_EXPECT = 1, T_WRITE, T_DELAY, T_RESIZE, T_CANCEL, T_GROUPINT, T_HANGUP,
     T_TSTP, T_IDLE
 };
-enum { NSTEPS = 16 };
+enum { NSTEPS = 24 };
 
 typedef struct {
     int         op;     // T_*
@@ -947,14 +947,16 @@ static TermCase const termcases[] = {
      {{T_EXPECT, "P> "}, {T_WRITE, "bind -x '\"\\C-t\": exit 5'\r"},
       {T_EXPECT, "P> "}, {T_WRITE, "\x14"}}},
     {"terminal: stty -echo kept", "stty -echo; exit", 0, .keep = ECHO},
-    // Programs in the host's session and group: the terminal's signals
-    // reach them from the kernel, and the shell, waiting, acts on one
-    // only if the program died of it
+    // Programs in the host's session (a job's group, at an interactive
+    // run's top, else the host's): the terminal's signals reach them from
+    // the kernel, the host not at all while a job holds the terminal, and
+    // the shell, waiting, acts on one only if the program died of it
     {"terminal: ^C to a program", 0, 0, "s=130", "INT\r\nINT",
      {{T_EXPECT, "P> "},
       {T_WRITE, "sh -c 'trap \"echo INT\" INT; echo st\"\"arted; sleep 2'\r"},
       {T_EXPECT, "started"}, {T_DELAY, 0, 100}, {T_WRITE, "\x03"}, {T_EXPECT, "INT"},
-      {T_EXPECT, "P> "}, {T_WRITE, "echo s=$?; exit\r"}}, .maxsec = 1.8},
+      {T_EXPECT, "P> "}, {T_WRITE, "echo s=$?; exit\r"}}, .maxsec = 1.8,
+     .nosig = 1<<SIGINT},
     // and to every level, as to every process of bash's foreground job
     {"terminal: ^C to a subshell", "( sh -c 'echo go; sleep 2'; echo sub ); echo top",
      UB_SIGNALED|130, 0, "sub", {{T_EXPECT, "go"}, {T_DELAY, 0, 100}, {T_WRITE, "\x03"}}},
@@ -997,7 +999,7 @@ static TermCase const termcases[] = {
      {{T_EXPECT, "P> "}, {T_WRITE, "HISTFILE=$UBF; nohup sleep 9 >/dev/null 2>&1 &\r"},
       {T_EXPECT, "P> "}, {T_WRITE, "sleep 9 &\r"}, {T_EXPECT, "P> "},
       {T_WRITE, "echo hist\"\"mark\r"}, {T_EXPECT, "histmark"}, {T_EXPECT, "P> "},
-      {T_HANGUP}}, .hangup = 1, .alive = 1, .ubf = "echo hist\"\"mark\n"},
+      {T_DELAY, 0, 200}, {T_HANGUP}}, .hangup = 1, .alive = 1, .ubf = "echo hist\"\"mark\n"},
     // The shell takes the hangup's SIGHUP however the host's races the
     // read's end of file: here the host's comes late
     {"terminal: hangup, HUP late", 0, UB_SIGNALED|129, 0, 0,
@@ -1055,7 +1057,7 @@ static TermCase const termcases[] = {
      .linger = 3000, .maxsec = 2},
     {"terminal: cancel, a linger after kill 0", 0, -UB_ECANCELED, 0, 0,
      {{T_EXPECT, "P> "},
-      {T_WRITE, "sh -c 'trap \"echo term >>$UBF\" TERM; while :; do sleep 0.1; done' &\r"},
+      {T_WRITE, "{ sh -c 'trap \"echo term >>$UBF\" TERM; while :; do sleep 0.1; done'; } &\r"},
       {T_EXPECT, "P> "}, {T_DELAY, 0, 200}, {T_WRITE, "kill 0\r"}, {T_EXPECT, "P> "},
       {T_DELAY, 0, 300}, {T_CANCEL}}, .linger = 400, .ubf = "term\n", .ubfonce = 1},
     // The terminal's ^C gives the prompt back at once
@@ -1079,7 +1081,169 @@ static TermCase const termcases[] = {
     // A run idle at its prompt, with a job running, wakes for nothing
     {"terminal: idle with a job", 0, 0, 0, 0,
      {{T_EXPECT, "P> "}, {T_WRITE, "sleep 30 &\r"}, {T_EXPECT, "P> "}, {T_DELAY, 0, 300},
-      {T_IDLE, 0, 3000}, {T_WRITE, "kill %1; exit 0\r"}}},
+      {T_IDLE, 0, 3000}, {T_WRITE, "kill %1; exit 0\r"}}},    // Job control (an interactive run's -m): a program in front leads a
+    // group of its own, which the terminal's ^Z stops
+    {"terminal: ^Z stops a program", 0, 0, "s=148", 0,
+     {{T_EXPECT, "P> "}, {T_WRITE, "sleep 5\r"}, {T_DELAY, 0, 300}, {T_WRITE, "\x1a"},
+      {T_EXPECT, "Stopped"}, {T_EXPECT, "P> "},
+      {T_WRITE, "echo s=$?; kill %1; sleep 0.3; exit 0\r"}}, .nosig = 1<<SIGTSTP},
+    // and does so without SIGCHLD forwarded (Linux: the stop wait polls)
+    {"terminal: ^Z, no SIGCHLD forwarded", 0, 0, "s=148", 0,
+     {{T_EXPECT, "P> "}, {T_WRITE, "sleep 5\r"}, {T_DELAY, 0, 300}, {T_WRITE, "\x1a"},
+      {T_EXPECT, "Stopped"}, {T_EXPECT, "P> "},
+      {T_WRITE, "echo s=$?; kill %1; sleep 0.3; exit 0\r"}}, .nochld = 1},
+    // fg hands the terminal to a background job's group, bg continues a
+    // stopped one, and the terminal's ^C reaches only the job in front
+    {"terminal: fg and bg", 0, 0, "Running", 0,
+     {{T_EXPECT, "P> "},
+      {T_WRITE, "cd \"$T\"; ln -sf \"$UBCHECK\" ubtc; ./ubtc --tcfront 3000 &\r"},
+      {T_EXPECT, "back"}, {T_WRITE, "fg\r"}, {T_EXPECT, "front"}, {T_DELAY, 0, 100},
+      {T_WRITE, "\x03"}, {T_EXPECT, "P> "}, {T_WRITE, "echo f=$?\r"}, {T_EXPECT, "f=130"},
+      {T_EXPECT, "P> "}, {T_WRITE, "sleep 2\r"}, {T_DELAY, 0, 300}, {T_WRITE, "\x1a"},
+      {T_EXPECT, "Stopped"}, {T_EXPECT, "P> "},
+      {T_WRITE, "bg; jobs; kill %1; wait; exit 0\r"}}, .nosig = 1<<SIGINT},
+    // A pipeline whose every stage starts directly is one job: its
+    // leader (macOS: a zombie held) gone before the ^Z
+    {"terminal: a pipeline stopped", 0, 0, "p=3", 0,
+     {{T_EXPECT, "P> "}, {T_WRITE, "/usr/bin/true | sh -c 'sleep 1; exit 3'\r"},
+      {T_DELAY, 0, 300}, {T_WRITE, "\x1a"}, {T_EXPECT, "Stopped"}, {T_EXPECT, "P> "},
+      {T_WRITE, "fg; echo p=$?; exit 0\r"}}},
+    // The terminal goes back as the last stage ends, so the run relays
+    // the terminal's ^C to the stages still running
+    // (bash -m's status is head's 0 here, but the shared core abandons
+    // the line on a stage's INT death at an interactive top: 130)
+    {"terminal: ^C relayed to a pipeline", 0, 0, 0, 0,
+     {{T_EXPECT, "P> "}, {T_WRITE, "sh -c 'echo a; sleep 30' | head -1\r"},
+      {T_EXPECT, "\ra\r\n"}, {T_DELAY, 0, 200}, {T_WRITE, "\x03"}, {T_EXPECT, "P> ", 1000},
+      {T_WRITE, "exit 0\r"}}, .maxsec = 2.5},
+    // A script without #! is shell code: its pipelines stay in the
+    // host's group, which one ^C ends
+    {"terminal: ^C to pipelines with shell code", 0, 0, 0, 0,
+     {{T_EXPECT, "P> "}, {T_WRITE, "cd \"$T\"; printf 'sleep 30\\n' >ns; chmod +x ns\r"},
+      {T_EXPECT, "P> "}, {T_WRITE, "./ns | cat\r"}, {T_DELAY, 0, 300}, {T_WRITE, "\x03"},
+      {T_EXPECT, "P> ", 1000}, {T_WRITE, "sleep 30 | ./ns\r"}, {T_DELAY, 0, 300},
+      {T_WRITE, "\x03"}, {T_EXPECT, "P> ", 1000}, {T_WRITE, "exit 0\r"}}, .maxsec = 4},
+    // A cancel takes the terminal back from a job and ends it, and a
+    // stopped job gets one TERM, continued
+    {"terminal: cancel, a job in front", 0, -UB_ECANCELED, 0, 0,
+     {{T_EXPECT, "P> "}, {T_WRITE, "sleep 30\r"}, {T_DELAY, 0, 300}, {T_CANCEL}}},
+    {"terminal: cancel, a stopped job", 0, -UB_ECANCELED, 0, 0,
+     {{T_EXPECT, "P> "},
+      {T_WRITE, "sh -c 'trap \"echo term >>$UBF; exit\" TERM; while :; do sleep 0.1; done'\r"},
+      {T_DELAY, 0, 300}, {T_WRITE, "\x1a"}, {T_EXPECT, "Stopped"}, {T_EXPECT, "P> "},
+      {T_CANCEL}}, .linger = 400, .ubf = "term\n", .ubfonce = 1},
+    // A script's INT to $$ is the shell's own while a job is in front:
+    // its trap runs, and nothing reaches the job
+    {"terminal: kill -INT $$, a job in front", 0, 0, 0, 0,
+     {{T_EXPECT, "P> "},
+      {T_WRITE, "trap 'echo shellint' INT; sh -c \"sleep 0.2; kill -INT $$\" & sleep 1;"
+                " echo s=$?\r"},
+      {T_EXPECT, "\r\nshellint"}, {T_EXPECT, "s=0"}, {T_EXPECT, "P> "},
+      {T_WRITE, "sh -c \"sleep 0.2; kill -INT $$\" & sleep 1 | sleep 1; echo s=$?\r"},
+      {T_EXPECT, "\r\nshellint"}, {T_EXPECT, "s=0"}, {T_EXPECT, "P> "},
+      {T_WRITE, "exit 0\r"}}},
+    // kill -STOP 0 reaches no job's group
+    {"terminal: kill -STOP 0", 0, 0, "w=0", 0,
+     {{T_EXPECT, "P> "}, {T_WRITE, "sleep 0.5 &\r"}, {T_EXPECT, "P> "},
+      {T_WRITE, "kill -STOP 0; wait %1; echo w=$?; exit 0\r"}}, .maxsec = 2},
+    // exit warns of a stopped job, then ends it
+    {"terminal: exit with a stopped job", 0, ANY, "There are stopped jobs", 0,
+     {{T_EXPECT, "P> "}, {T_WRITE, "sleep 30\r"}, {T_DELAY, 0, 300}, {T_WRITE, "\x1a"},
+      {T_EXPECT, "Stopped"}, {T_EXPECT, "P> "},
+      {T_WRITE, "jobs -p %1 >$T/p; read p <$T/p; echo \"G $p\" >>$UBF; exit\r"},
+      {T_EXPECT, "stopped jobs"}, {T_EXPECT, "P> "}, {T_WRITE, "exit\r"}}, .outlive = 1},
+    // A hangup gives a stopped job HUP and CONT
+    {"terminal: hangup, a stopped job", 0, UB_SIGNALED|129, 0, 0,
+     {{T_EXPECT, "P> "}, {T_WRITE, "sleep 30\r"}, {T_DELAY, 0, 300}, {T_WRITE, "\x1a"},
+      {T_EXPECT, "Stopped"}, {T_EXPECT, "P> "},
+      {T_WRITE, "jobs -p %1 >$T/p; read p <$T/p; echo \"G $p\" >>$UBF\r"}, {T_EXPECT, "P> "},
+      {T_HANGUP}}, .hangup = 1, .outlive = 1},
+    // and the job fg brought to the front its HUP
+    {"terminal: hangup during fg", 0, UB_SIGNALED|129, 0, 0,
+     {{T_EXPECT, "P> "}, {T_WRITE, "sleep 30 & echo \"G $!\" >>$UBF\r"}, {T_EXPECT, "P> "},
+      {T_WRITE, "fg\r"}, {T_DELAY, 0, 300}, {T_HANGUP}}, .hangup = 1, .outlive = 1},
+    // An exec'd program is in the host's group, and dies with a hangup
+    {"terminal: hangup, an exec'd program", 0, ANY, 0, 0,
+     {{T_EXPECT, "P> "},
+      {T_WRITE, "exec sh -c 'echo \"G $$\" >>\"$UBF\"; echo go; exec sleep 30'\r"},
+      {T_EXPECT, "\rgo\r\n"}, {T_DELAY, 0, 200}, {T_HANGUP}}, .hangup = 1, .outlive = 1},
+    // A leftover job with a stopped program gets HUP and CONT as the run
+    // ends, disowned or not, as an orphaned group would
+    {"terminal: a stopped leftover", 0, 0, 0, 0,
+     {{T_EXPECT, "P> "},
+      {T_WRITE, "sleep 30 & echo \"G $!\" >>$UBF; kill -STOP %1; sleep 0.3; disown; exit 0\r"}},
+     .outlive = 1},
+    // Refusals: the run can't stop the host, nor the shell its group
+    {"terminal: suspend refused", 0, 0, 0, "k=0",
+     {{T_EXPECT, "P> "},
+      {T_WRITE, "suspend; echo k=$?; suspend -f; echo k=$?; set +m; suspend; echo k=$?;"
+                " suspend -f; echo k=$?; exit 0\r"},
+      {T_EXPECT, "cannot suspend a session leader"}, {T_EXPECT, "k=1"},
+      {T_EXPECT, "cannot suspend a session leader"}, {T_EXPECT, "k=1"},
+      {T_EXPECT, "cannot suspend: no job control"}, {T_EXPECT, "k=1"},
+      {T_EXPECT, "cannot suspend: no job control"}, {T_EXPECT, "k=1"}},
+     .nosig = 1<<SIGTSTP},
+    {"terminal: kill -STOP and -TSTP $$", 0, 0, 0, 0,
+     {{T_EXPECT, "P> "},
+      {T_WRITE, "kill -STOP $$; echo k=$?; kill -TSTP $$; echo t=$?; set +m;"
+                " kill -TSTP $$; echo u=$?; exit 0\r"},
+      {T_EXPECT, "k=1"}, {T_EXPECT, "t=0"}, {T_EXPECT, "u=0"}}, .nosig = 1<<SIGTSTP},
+    // wait for a job something else stops returns as it stops
+    {"terminal: wait, a job stopped", 0, 0, "w=147", 0,
+     {{T_EXPECT, "P> "},
+      {T_WRITE, "sleep 5 & sh -c \"sleep .3; kill -STOP $!\" & wait %1; echo w=$?;"
+                " kill %1; wait; exit 0\r"}}, .maxsec = 3},
+    // Programs grouped one after another: none is lost to a race
+    // between its end and the look for a stop (Linux)
+    {"terminal: many grouped programs", 0, 0, "done", "\nbad=",
+     {{T_EXPECT, "P> "},
+      {T_WRITE, "for i in $(seq 500); do /usr/bin/true || echo bad=$?; done; echo do\"\"ne;"
+                " exit 0\r"}}},
+    // Idle after each kind of wait: a program in front, a stopped one
+    // brought back, a job waited for, and wait -n, each ended by ^C
+    {"terminal: idle after waits in front", 0, 0, 0, 0,
+     {{T_EXPECT, "P> "}, {T_WRITE, "sleep 5\r"}, {T_DELAY, 0, 200}, {T_WRITE, "\x03"},
+      {T_EXPECT, "P> "}, {T_WRITE, "sleep 9\r"}, {T_DELAY, 0, 300}, {T_WRITE, "\x1a"},
+      {T_EXPECT, "Stopped"}, {T_EXPECT, "P> "}, {T_WRITE, "fg\r"}, {T_DELAY, 0, 200},
+      {T_WRITE, "\x03"}, {T_EXPECT, "P> "}, {T_WRITE, "sleep 30 &\r"}, {T_EXPECT, "P> "},
+      {T_DELAY, 0, 300}, {T_IDLE, 0, 3000}, {T_WRITE, "kill %1; exit 0\r"}}},
+    {"terminal: idle after waits, no SIGCHLD forwarded", 0, 0, 0, 0,
+     {{T_EXPECT, "P> "}, {T_WRITE, "sleep 5\r"}, {T_DELAY, 0, 200}, {T_WRITE, "\x03"},
+      {T_EXPECT, "P> "}, {T_WRITE, "sleep 9\r"}, {T_DELAY, 0, 300}, {T_WRITE, "\x1a"},
+      {T_EXPECT, "Stopped"}, {T_EXPECT, "P> "}, {T_WRITE, "fg\r"}, {T_DELAY, 0, 200},
+      {T_WRITE, "\x03"}, {T_EXPECT, "P> "}, {T_WRITE, "sleep 30 &\r"}, {T_EXPECT, "P> "},
+      {T_DELAY, 0, 300}, {T_IDLE, 0, 3000}, {T_WRITE, "kill %1; exit 0\r"}}, .nochld = 1},
+    {"terminal: idle after waits for jobs", 0, 0, 0, 0,
+     {{T_EXPECT, "P> "}, {T_WRITE, "sleep 30 &\r"}, {T_EXPECT, "P> "},
+      {T_WRITE, "wait %1\r"}, {T_DELAY, 0, 200}, {T_WRITE, "\x03"}, {T_EXPECT, "P> "},
+      {T_WRITE, "wait -n\r"}, {T_DELAY, 0, 200}, {T_WRITE, "\x03"}, {T_EXPECT, "P> "},
+      {T_DELAY, 0, 300}, {T_IDLE, 0, 3000}, {T_WRITE, "kill %1; exit 0\r"}}},
+    // A background job of shell code is the run's fiber: fg refuses it
+    {"terminal: fg of a fiber job", 0, 0, "started without job control", 0,
+     {{T_EXPECT, "P> "}, {T_WRITE, "{ sleep 1; } & fg; echo f=$?; wait; exit 0\r"},
+      {T_EXPECT, "f=1"}}},
+    // An interactive exec saves the history first; its program, in the
+    // host's orphaned group, ignores ^Z
+    {"terminal: exec, history and ^Z", 0, 4, 0, 0,
+     {{T_EXPECT, "P> "}, {T_WRITE, "HISTFILE=$UBF; echo hist\"\"mark\r"},
+      {T_EXPECT, "histmark"}, {T_EXPECT, "P> "},
+      {T_WRITE, "exec sh -c 'echo go; sleep 1; exit 4'\r"}, {T_EXPECT, "\rgo\r\n"},
+      {T_DELAY, 0, 200}, {T_WRITE, "\x1a"}}, .ubf = "echo hist\"\"mark\n"},
+    // and gets the kernel's WINCH alone, not the host's too
+    {"terminal: exec, WINCH once", 0, 0, "go\r\nW\r\nend", 0,
+     {{T_EXPECT, "P> "},
+      {T_WRITE, "exec sh -c 'trap \"echo W\" WINCH; echo go;"
+                " for i in 1 2 3 4; do sleep 0.2; done; echo end'\r"},
+      {T_EXPECT, "\rgo\r\n"}, {T_DELAY, 0, 100}, {T_RESIZE, 0, 33111}}},
+    // A program in front that takes the terminal and dies, grouped or not
+    {"terminal: taken and given back, -m", 0, 0, "after 137", "after 0",
+     {{T_EXPECT, "P> "},
+      {T_WRITE, "cd \"$T\"; ln -sf \"$UBCHECK\" ubtc; ./ubtc --tcgrab; echo \"after $?\"\r"},
+      {T_EXPECT, "after 137"}, {T_EXPECT, "P> "},
+      {T_WRITE, "\"$UBCHECK\" --tcgrab; echo \"after $?\"; exit 0\r"}, {T_EXPECT, "after 137"}}},
+    // A resize interrupts no wait
+    {"terminal: a resize during wait", "echo go; sleep 1 & wait; echo \"w=$?\"", 0, "w=0", 0,
+     {{T_EXPECT, "go"}, {T_DELAY, 0, 200}, {T_RESIZE, 0, 33111}}},
 };
 
 // The child's side
@@ -2012,7 +2176,9 @@ static int checkterms(int quick)
     ign.sa_handler = SIG_IGN;
     sigaction(SIGPIPE, &ign, &old);
     int fails = 0;
+    char const *only = getenv("UBCHECK_TERM");  // only the cases so named
     for (int i = 0; i < (int)(sizeof(termcases)/sizeof(*termcases)); i++) {
+        if (only && !strstr(termcases[i].name, only)) continue;
         fails += !checkterm(i, quick);
     }
     sigaction(SIGPIPE, &old, 0);

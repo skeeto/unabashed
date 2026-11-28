@@ -1,0 +1,8 @@
+# One ^C ends a pipeline of a program and shell code
+size 24 60
+rc PS1='$ '
+keys seq 3 | while read x; do sleep 10; done\r
+pause 300
+keys \C-c
+keys echo s=$?\r
+snap

@@ -1,0 +1,10 @@
+# disown of a stopped job warns and drops it from the table
+size 24 60
+rc PS1='$ '
+keys sleep 9\r
+pause 300
+keys \C-z
+pause 300
+keys p=$(jobs -p); disown 2>~/e; sed 's/[0-9][0-9]*$/N/' ~/e; jobs; echo end\r
+keys kill $p; kill -CONT $p\r
+snap

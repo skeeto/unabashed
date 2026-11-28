@@ -248,9 +248,10 @@ the records list, without calling the core.
   Linux's raw `waitid` gives the program's resource usage at once.
   macOS's gives none, so there a program alone in its group is reaped
   at once, its group forgotten, and a held one's time is counted only
-  when it is reaped. In terminal mode programs stay in the host's
-  group, which the run never signals: it signals each by its pid, and
-  a group it made (see Terminal mode).
+  when it is reaped. In terminal mode a job's programs are in its
+  group, which the run signals once per pass, while it is known to
+  exist; the host's group it never signals: a program there gets its
+  signal by its pid, and a group it made (see Terminal mode).
 
 **The host must:**
 - **Not reap children it did not spawn.** A SIGCHLD of SIG_IGN, or
@@ -291,13 +292,14 @@ the records list, without calling the core.
   threads, but only one run in the process may hold the terminal under
   `UB_TERMINAL` (`-UB_EBUSY`).
 - **`ub_signal` and `ub_cancel`** may be called from any thread, even a
-  signal handler or console control handler. They use only atomics and
-  one wake. A forwarded SIGCHLD only wakes the run, to look for its
+  signal handler or console control handler. They use only atomics,
+  one wake and, in terminal mode, a `tcgetpgrp`. A forwarded SIGCHLD only wakes the run, to look for its
   programs' stops: it sets no signal and runs no CHLD trap (the run
   reaps its programs and queues those itself). 0.8.0 took it as a
   signal to the shell (a wait it interrupted returned 145), so a host
-  forwards it only to 0.9.0 and later. Sent while no run is active, they apply to the next run, so
-  a host that reuses a handle should not signal it while idle.
+  forwards it only to 0.9.0 and later. Sent while no run is active,
+  they apply to the next run, so a host that reuses a handle should not
+  signal it while idle.
 - **`ub_free`** must not race any other call on the handle.
 
 
@@ -355,30 +357,74 @@ restored and the claim released:
 The calls are TCSANOW, and their errors ignored: a terminal hung up has
 nothing to give back.
 
-**Programs** stay in the host's session and group, as under `bash +m`:
-the terminal is their controlling terminal (`/dev/tty` opens), and the
-kernel sends the terminal's ^C, ^\ and ^Z to them as to the host. They
-start with an empty mask and default dispositions, but for what the run
-ignores (on entry, `trap ''`, and INT and QUIT for a background job).
+**Job control.** An interactive run has job control (`-m`), as bash
+on a terminal, with the host's group as the shell's: `$$`'s group is
+the host's, and the shell gives the terminal to its jobs and takes it
+back. A non-interactive run has none, as bash's.
 
-**Signals.** The INT, QUIT and TSTP the host forwards are the terminal's:
-in this stage the run never moves the terminal, so its foreground group
-is the host's. They go to every level of the run, as to every process
+**Programs.** The terminal is their controlling terminal (`/dev/tty`
+opens). They start with an empty mask and default dispositions, but for
+what the run ignores (on entry, `trap ''`, and INT and QUIT for a
+background job of shell code). Where each runs:
+- A program in front, and a pipeline in front whose every stage starts
+  directly (decided up front, a script without `#!` sniffed as shell
+  code), is a job: its group of its own holds the terminal until it
+  ends or stops, so the terminal's ^C, ^\ and ^Z reach it from the
+  kernel, and `tcgetpgrp` names it meanwhile. These start by `fork()`
+  (the child takes the terminal before its exec), so the host's
+  `pthread_atfork` handlers run. A stopped job waits for `fg`, `bg` or
+  `%N`, as in bash.
+- A background program that starts directly (a simple command, its
+  redirections plain and its words free of code: Known deviations) is a
+  job in a group of its own too, with its real pid as `$!`; `fg` hands
+  it the terminal, and it stops on TTIN when it reads the terminal from
+  the background.
+- Shell code stays in the run, its programs in the host's group: `( )`,
+  a mixed pipeline (a builtin or function stage, as `true | sleep 5`),
+  and in the background shell code, every pipeline (all-direct ones
+  too), `( prog ) &` and every coproc. These can't stop (stage b2).
+  Background ones, fiber jobs, ignore INT and QUIT and read the null
+  device unless redirected; `fg`, `bg` and `%N` refuse them with bash's
+  "job N started without job control".
+- A pipeline gives the terminal back as its last stage ends, while
+  earlier stages may still run (`tail -f log | head -1`), and at once if
+  a stage falls back to shell code (a race, a DEBUG trap that changed
+  PATH, `command_not_found_handle`); the terminal's ^C and ^\ that
+  reach the host meanwhile are relayed to the pipeline's group, with a
+  SIGCONT. Before each prompt the shell takes the terminal back, should
+  anything have left it with a job.
+- `exec` at an interactive top ends job control first: its program runs
+  in the host's group, gets the signals sent to `$$`, and ignores ^Z
+  there (the group is orphaned).
+
+**Signals.** The host's forwarded INT, QUIT and TSTP are the terminal's
+only while the host's group holds the terminal (`ub_signal` asks
+`tcgetpgrp`): they go to every level of the run, as to every process
 of bash's foreground job, and to no program, which the kernel signalled
-already. A level waiting for a program acts on such a signal only if
-the program died of it too, as bash does. The kernel signals the host
-and the program at once, but the run hears of it only through the
-host's forwarder, while bash has it at once: so a program reaped dead
-of INT or QUIT, with no such signal forwarded since it started, holds
-the run up to 250 ms for the host's, which a host that keeps up sends
-at once (for another's `kill -INT` none comes, and the run goes on
-without it). The shell ignores QUIT, as bash does, and nothing
-stops: the host's group is orphaned (its parent is in another session),
-so the kernel discards ^Z's default stop, and TSTP does nothing to the
-shell. The script's `kill 0` and `kill -$$` reach every level and each
-of the run's programs by its pid, never the host's group, and so not
-what those programs started. `ub_signal` with `UB_GROUP` is the
-terminal's too.
+already. While a job holds the terminal they are the shell's own, as a
+`kill -INT $$` from elsewhere. A level waiting for a program acts on
+the terminal's signal only if the program died of it too, as bash does.
+The kernel signals the host and an ungrouped program at once, but the
+run hears of it only through the host's forwarder, while bash has it at
+once: so a program reaped dead of INT or QUIT, with no such signal
+forwarded since it started, holds the run up to 250 ms for the host's
+(none comes for another's `kill -INT`, and the run goes on without it).
+The shell ignores QUIT, and the host's group is orphaned (its parent is
+in another session), so ^Z stops nothing in it. The script's `kill 0`,
+`kill -STOP 0` and `kill -$$` reach every level and each program still
+in the host's group, by its pid, never a job's group or the host.
+`suspend` and `kill -STOP $$` are refused (status 1), and `kill -TSTP
+$$` (TTIN, TTOU) at the interactive top does nothing, as bash ignores
+them. `ub_signal` with `UB_GROUP` is the terminal's too; to interrupt a
+job in front, a host writes VINTR to the terminal instead.
+
+**Stops.** A foreground job's stop has no exit event: the run learns of
+it from the host's forwarded SIGCHLD (Linux) or its kqueue's
+EVFILT_SIGNAL (macOS), in tens of microseconds, with a once-a-second
+look as a safety net. Without either (Linux and no forwarding, or a
+handler with SA_NOCLDSTOP) a foreground wait looks every 16 ms. An idle
+prompt has no wakeups; background stops and ends are reported at the
+next prompt (`set -b` notifies nothing at once).
 
 **Hangup.** A read or write of the run's terminal (std's, or
 `/dev/tty`) that finds it hung up, its master closed (POLLHUP: Linux's
@@ -388,44 +434,71 @@ read's end of file. Each hangup is one HUP, however the host's
 forwarded one races it: none is made if the host forwarded one already
 in the run, and the host's next after one made is its duplicate, and
 dropped. An interactive shell then dies of it as bash does: its history
-saved, its jobs sent HUP (but those `disown -h` marked), its EXIT trap
-run, and `ub_run` returns `UB_SIGNALED|129`. As bash, the terminal's
-controlling process, would then have exited, and the kernel sent
-SIGHUP and SIGCONT to the foreground group, a run that dies of a HUP
-sends them to each of its programs still running in the host's group
-(a comsub's, those `disown -h` marked) before it leaves them.
+saved, the job in front sent HUP to its group (during `fg` too), every
+job sent HUP, and CONT if stopped, but those `disown -h` marked, its
+EXIT trap run, and `ub_run` returns `UB_SIGNALED|129`. Not while
+PROMPT_COMMAND, a trap or a sourced file runs, as in bash: then it saves
+nothing and sends its jobs nothing. As bash, the terminal's controlling
+process, would then have exited, and the kernel sent SIGHUP and SIGCONT
+to the foreground group, a run that dies of a HUP sends them to each of
+its programs still running in the host's group before it leaves them.
 
 **Leftovers.** A run that ends otherwise than by a cancel (`exit`, end
 of file, a death by a signal, out of memory, a deadlock) leaves its
-programs running, as bash leaves its jobs. Those exited are reaped, the
-rest handed to the process's graves (as `ub_free` leaves programs
-stuck in the kernel), which any later call of the library reaps once
-they end: no later run signals or waits for them. The `child` hook gets
-each one's `live 0` then, as it is no longer the run's. Past 64 at once
-in the graves, the rest are left unreaped, zombies until the host
-exits. A cancel ends them as in any run: SIGTERM and the linger, then
-SIGKILL, to each by its pid and to a group it made of its own (never
+programs running, as bash leaves its jobs. A job with a stopped program
+gets SIGHUP and SIGCONT first, as the kernel gives a group whose leader
+orphans it. Jobs lead groups of their own, so they outlive the run and
+the host, as bash's do; programs in the host's group get the kernel's
+SIGHUP as the host exits (only those that ignore HUP or left the
+session survive). Those exited are reaped, the rest handed to the
+process's graves (as `ub_free` leaves programs stuck in the kernel),
+which any later call of the library reaps once they end: no later run
+signals or waits for them. The `child` hook gets each one's `live 0`
+then, as it is no longer the run's. Past 64 at once in the graves, the
+rest are left unreaped, zombies until the host exits. A cancel ends
+every program and job the run started, disowned ones too: SIGTERM and
+SIGCONT, the linger, then SIGKILL, to each job by its group, once, and
+to each other program by its pid and a group it made of its own (never
 the host's). What a program started in the host's group is beyond a
 cancel's reach: it lives on until the host's exit hangs it up.
 
-**Deviations from bash on a terminal:**
-- `+m` only: there is no job control (Known deviations).
-- Leftovers are in the host's group, the terminal's foreground group,
-  so the kernel sends them SIGHUP as the host, the terminal's
-  controlling process, exits (Linux: disassociate_ctty; macOS: exit1),
-  whether by a Close, `exit` or end of file. Only programs that ignore
-  HUP (`nohup`) or left the session (`setsid`) outlive it, so `disown
-  -h` changes nothing here, as under `bash +m` leading a session.
-- `kill 0`, `kill -$$` and a cancel reach the run's programs, by pid,
-  and groups they made, but not what they started in the host's group,
-  which bash's `kill(0)` reaches.
+**Deviations from bash on a terminal** (stage b1):
+- Shell code can't stop (b2): `( )`, fiber jobs, and mixed or
+  background pipelines. `make | tee log &` is a fiber job, and ^Z does
+  nothing to `true | sleep 5` (a builtin stage), where `/usr/bin/true |
+  sleep 5` stops.
+- Fiber jobs and coprocs: `fg` and `bg` refuse them; they ignore INT
+  and QUIT, so `kill -INT %N` doesn't end them; they read the null
+  device unless redirected, where bash's would stop on TTIN; and their
+  programs, in the host's group, get the kernel's SIGHUP when the host
+  exits (Close, `exit`, `logout`, end of file), disowned or not.
+  `kill %N` of a compound one reaches its level, not the program it
+  runs.
+- `kill 0` and `kill -STOP 0` reach the levels and the programs in the
+  host's group, not the host (in bash -m `kill -STOP 0` stops bash).
+- `suspend` and `kill -STOP $$` are refused, and `set -m` when the
+  terminal can't be used ("no job control in this shell"), where bash's
+  always succeeds.
+- ^Z at the prompt is an editor key, so a TSTP trap doesn't run there.
+- A background fiber job that traps INT runs its trap on each ^C at the
+  prompt.
+- A demoted pipeline stalls on a stage that ignores INT and QUIT and
+  reads the terminal; once a pipeline's last stage has ended, ^Z does
+  nothing while earlier stages run.
+- After `kill` of a stopped job, bash announces it again as Stopped
+  when the next prompt comes before its death; the run doesn't, as the
+  executable doesn't.
+- CHLD traps don't run for a stopped child (shared core), and a stage's
+  INT death in a pipeline at an interactive top abandons the line (130)
+  where bash keeps the pipeline's status outside a loop or list (shared
+  core).
+- A FIFO open in a redirection blocks the run, and a cancel can't end
+  it.
 - A level waiting for a program drops the terminal's INT, QUIT and TSTP
   that came meanwhile unless the program died of it, even when the
   level traps it, where bash runs the trap after the program (QUIT and
   TSTP always, INT in a non-interactive shell). The rule is the core's,
-  as in the executable (waitdone), which terminal mode now reaches.
-- A background job that is shell code is a level of the run, and ends
-  with it.
+  as in the executable (waitdone).
 
 
 ## Hooks
@@ -593,8 +666,9 @@ starting the program.
 
 **From the executable and bash, by design.** tools/ubhost.expect lists
 the suite tests that fail through the drop-in, with reasons:
-- No job control, and no terminal without `UB_TERMINAL`. In a POSIX run
-  monitor never turns on by itself. At an interactive run's top,
+- No job control, and no terminal without `UB_TERMINAL` (with it, see
+  Terminal mode). In a POSIX run without a terminal monitor never
+  turns on by itself. At an interactive run's top,
   `set -m`, `set -o monitor` and `shopt -o -s monitor` fail with status
   1 ("no job control"), so `$-` has no m and a background job reads
   /dev/null, as under `bash +m`. `-m` in the arguments is refused at
@@ -787,8 +861,8 @@ script writes `L pid` (must outlive the run) and `G pid` (must not)
 lines to $UBF: the check polls them for 1 s, then kills the L ones,
 only ever the host's own unreaped children. `ubhost --tcfront [MS]`
 prints "front" or "back", whether its group holds the terminal, and
-each change for MS ms more. A case
-that hangs up has its pty to one run, with no warm-up, and compares
+each change for MS ms more. `UBCHECK_TERM=TEXT` runs only the terminal
+cases whose names hold TEXT. A case that hangs up has its pty to one run, with no warm-up, and compares
 what the dead terminal leaves alone: the dispositions and mask, the
 threads, the descriptors' files, and the rest but the mappings. The
 forwarder can hold a HUP back (300 ms), so that the hangup's comes
@@ -814,7 +888,23 @@ sleep running past the next run, a hangup at the prompt
 up), in a comsub (its program hung up), with the host's HUP late, in a
 script's read, and the one-HUP rule four ways (HUP trap lines: at once,
 the host's late, the host's first, the host's during the handle's next
-run).
+run). Then job control (interactive runs, `-m`): ^Z stopping a program
+(148, with and without SIGCHLD forwarded), fg and bg (`ubhost
+--tcfront` in back, then in front, ^C reaching it alone), an all-direct
+pipeline stopped and continued, ^C relayed to a pipeline whose last
+stage ended (the prompt back within 1 s), one ^C ending pipelines with
+a script without `#!`, cancels with a job in front and a stopped one
+(one TERM), a script's `kill -INT $$` while a job is in front (the
+trap runs), `kill -STOP 0` sparing a job, exit warning of a stopped job
+and then ending it, hangups with a stopped job, during `fg` and with an
+exec'd program, a stopped leftover hung up and continued as the run
+ends, the refusals (`suspend`, `kill -STOP $$`; `kill -TSTP $$`
+silent), `wait` for a job something else stops (147), 500 grouped
+programs with no ECHILD race lost, idle wakeups after every kind of
+wait ended by ^C (with and without SIGCHLD forwarded), `fg` refusing a
+fiber job, an interactive `exec` saving history and ignoring ^Z, its
+program getting one WINCH per resize, `--tcgrab` grouped and not, and a
+resize interrupting no `wait`.
 
 On Windows, a watcher thread samples descendants while each case runs,
 so leftovers are caught before `ub_free` closes the job.
@@ -879,7 +969,15 @@ about 9x slower under ASan, since each fork copies its shadow mappings.
 - persistent shells and input fragments;
 - host-supplied tables;
 - a table version floor;
-- job control on the terminal;
+- job control for shell code on the terminal (stage b2): `( )`, fiber
+  jobs and mixed or background pipelines that stop, all-direct
+  background pipelines and `( prog )` as groups, direct coprocs,
+  `kill %N` reaching a fiber job's program, and stop-aware pipeline
+  joins (a pipeline's group kept in front until every stage ends, ^Z
+  relayed after the take-back);
+- terminal modes saved after a stop or a signal death, CHLD traps for
+  stopped children, and bash's rule for a pipeline stage's INT death at
+  an interactive top (shared core);
 - a keeper process inside the library;
 - `sh -c` in-process with no `self`;
 - FIFO opens that a cancel can interrupt;

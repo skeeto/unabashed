@@ -1,0 +1,11 @@
+# A pipeline of programs stops whole on ^Z, its group outliving a
+# leader that has ended, and fg continues it
+size 24 60
+rc PS1='$ '
+keys /opt/fakes/bin/false | sleep 2\r
+pause 300
+keys \C-z
+pause 300
+keys fg; echo "p $?"\r
+pause 2500
+snap

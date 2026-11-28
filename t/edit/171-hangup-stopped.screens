@@ -1,0 +1,14 @@
+== snap 1
+$ /bin/sleep 30
+^Z
+[1]+  Stopped                    /bin/sleep 30
+$ jobs -p >~/pid
+$
+@ 4,2
+== exited: signal 1
+== after cat ~/hist 2>&1
+/bin/sleep 30
+jobs -p >~/pid
+== after i=0; while kill -0 $(cat ~/pid) 2>/dev/null && [ $i -lt 10 ]; do sleep 0.1; i=$((i+1)); done; kill -0 $(cat ~/pid) 2>/dev/null && echo alive || echo gone
+gone
+== after kill $(cat ~/pid) 2>/dev/null; true

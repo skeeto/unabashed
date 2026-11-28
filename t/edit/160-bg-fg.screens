@@ -1,0 +1,34 @@
+== snap 1
+$ sleep 9
+^Z
+[1]+  Stopped                    sleep 9
+$ bg
+[1]+ sleep 9 &
+$ fg
+sleep 9
+^Z
+[1]+  Stopped                    sleep 9
+$ %1
+sleep 9
+^C
+$ echo s=$?
+s=130
+$
+@ 14,2
+== snap 2
+$ sleep 9
+^Z
+[1]+  Stopped                    sleep 9
+$ bg
+[1]+ sleep 9 &
+$ fg
+sleep 9
+^Z
+[1]+  Stopped                    sleep 9
+$ %1
+sleep 9
+^C
+$ echo s=$?
+s=130
+$
+@ 14,2

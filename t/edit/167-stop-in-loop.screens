@@ -1,0 +1,20 @@
+== snap 1
+$ for i in 1 2 3; do sleep 9; echo "i=$i $?"; done; echo "af
+ter $?"
+^Z
+[1]+  Stopped                    sleep 9
+after 148
+$ kill %1 && sleep .3
+[1]+  Terminated                 sleep 9
+$
+@ 7,2
+== snap 2
+$ for i in 1 2 3; do sleep 9; echo "i=$i $?"; done; echo "af
+ter $?"
+^Z
+[1]+  Stopped                    sleep 9
+after 148
+$ kill %1 && sleep .3
+[1]+  Terminated                 sleep 9
+$
+@ 7,2

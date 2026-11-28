@@ -1,0 +1,20 @@
+== snap 1
+$ /opt/fakes/bin/false | sleep 2
+^Z
+[1]+  Stopped                    /opt/fakes/bin/false | slee
+p 2
+$ fg; echo "p $?"
+/opt/fakes/bin/false | sleep 2
+p 0
+$
+@ 7,2
+== snap 2
+$ /opt/fakes/bin/false | sleep 2
+^Z
+[1]+  Stopped                    /opt/fakes/bin/false | slee
+p 2
+$ fg; echo "p $?"
+/opt/fakes/bin/false | sleep 2
+p 0
+$
+@ 7,2

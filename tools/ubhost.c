@@ -21,7 +21,8 @@
 //
 // "ubhost --check [--quick]" checks the host contract (ubcheck.c);
 // "ubhost --term-case N [--quick]" is its child for a terminal case, and
-// "--tcgrab" and "--pgsleep" are programs that cases run.
+// "--tcgrab", "--tcfront [MS]" and "--pgsleep" are programs that cases
+// run.
 //
 // "ubhost --wrap PATH ARGV0 [ARG...]" is a spawn hook's wrapper, as the
 // contract has it (notes/library.md): it says "wrapped PATH" on stderr,

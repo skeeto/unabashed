@@ -1,0 +1,12 @@
+# ^Z stops a ( ) subshell with its program, as bash forks it (pty-only:
+# the vos runs a ( ) as a level)
+size 24 60
+rc PS1='$ '
+keys ( sleep 3 ); echo "s $?"\r
+pause 300
+keys \C-z
+pause 300
+keys kill %1 && sleep .3\r
+pause 600
+snap
+after :

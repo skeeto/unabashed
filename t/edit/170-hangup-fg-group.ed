@@ -1,0 +1,13 @@
+# A hangup during a foreground program: the shell writes its history,
+# and the program's group gets HUP, a child of the program in that group
+# too (pty only)
+size 24 60
+rc PS1='$ '
+rc HISTFILE=~/hist
+keys echo one\r
+keys /bin/sh -c '/bin/sleep 30 & echo $! >~/pid; /bin/sleep 30'\r
+pause 300
+hangup
+after cat ~/hist 2>&1
+after i=0; while kill -0 $(cat ~/pid) 2>/dev/null && [ $i -lt 10 ]; do sleep 0.1; i=$((i+1)); done; kill -0 $(cat ~/pid) 2>/dev/null && echo alive || echo gone
+after kill $(cat ~/pid) 2>/dev/null; true

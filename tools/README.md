@@ -160,9 +160,18 @@ two flaky under load. `UBHOST_TERM=1` makes ubhost ask for
 the library refuses, as when ubhost does not lead the session, fails
 with status 126), and `UBHOST_TERM=0` never (a script's `env
 UBHOST_TERM=0` line, say). The run itself does not see the variable, so
-a nested ubhost decides anew. ubhost forwards SIGCHLD, as Prospero does, so that the
-run sees a program's stop at once; `UBHOST_NOCHLD=1` stops that, to
-try the run's 16 ms poll.
+a nested ubhost decides anew. ubhost forwards SIGCHLD, as Prospero
+does, so that the run sees a program's stop at once; `UBHOST_NOCHLD=1`
+stops that, to try the run's 16 ms poll. An interactive run there has
+job control, as bash's, but shell code can't stop (stage b1).
+
+`ubhost --check [--quick]` checks the host contract (notes/library.md,
+Testing), its terminal cases each in a child that leads a fresh pty's
+session; `UBCHECK_TERM=TEXT` runs only the terminal cases whose names
+hold TEXT. Cases run programs of ubhost's own: `--tcgrab` (takes the
+terminal and dies), `--tcfront [MS]` (prints "front" or "back", whether
+its group holds the terminal, then each change for MS ms) and
+`--pgsleep` (sleeps in a group it made, with a child).
 
 Three directives are for ptyrun alone, and the vos skips a script with
 any of them ("pty only"). `wait` ends the keys: ptyrun draws the

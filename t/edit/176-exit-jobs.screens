@@ -1,0 +1,20 @@
+== snap 1
+$ { /bin/sleep 30 & } 2>/dev/null; echo $! >~/r
+$ /bin/sleep 30
+^Z
+[2]+  Stopped                    /bin/sleep 30
+$ jobs -p %2 >~/s
+$ true
+$ exit
+exit
+There are stopped jobs.
+$ exit
+exit
+
+@ 11,0
+== exited: status 1
+== after sleep 0.5; kill -0 $(cat ~/r) 2>/dev/null && echo running alive || echo running gone
+running alive
+== after kill -0 $(cat ~/s) 2>/dev/null && echo stopped alive || echo stopped gone
+stopped gone
+== after kill $(cat ~/r) $(cat ~/s) 2>/dev/null; kill -CONT $(cat ~/s) 2>/dev/null; true

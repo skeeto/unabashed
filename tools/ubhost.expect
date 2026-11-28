@@ -16,42 +16,27 @@
 #   t/win32/run -s $PWD/ubhost32.exe WORKDIR       (Windows XP)
 # This is free and unencumbered software released into the public domain.
 
-# Job control and terminals: a run has no process groups and no stopped
-# jobs (set -m is inert or refused; suspend is refused), and no terminal
-# but under UB_TERMINAL, which ubhost has leading a terminal's session
-# (or with UBHOST_TERM=1)
-t/exec/905-stopped-jobs.sh          stopped jobs (times out: nothing stops)
-t/exec/906-stopped-pipelines.sh     stopped pipelines
-t/exec/909-interactive-jobs.sh      interactive job reports need a terminal
-t/exec/1202-exit-warning.sh         interactive job control needs a terminal
-t/exec/944-stopped-shell-stages.sh  shell code stopped with its job
+# Job control and terminals: a run without a terminal has no process
+# groups and no stopped jobs (set -m is inert or refused; suspend is
+# refused). Under UB_TERMINAL, which ubhost has leading a terminal's
+# session (or with UBHOST_TERM=1), an interactive run has job control,
+# but shell code can't stop (stage b1). tools/record gives no terminal.
+t/exec/905-stopped-jobs.sh          stopped jobs, no terminal (times out: nothing stops)
+t/exec/906-stopped-pipelines.sh     stopped pipelines, no terminal
+t/exec/909-interactive-jobs.sh      interactive job reports, no terminal
+t/exec/1202-exit-warning.sh         interactive job control, no terminal
+t/exec/944-stopped-shell-stages.sh  shell code stopped with its job (b2), no terminal
 t/win32/008-interactive.sh          Ctrl-C to an interactive shell's prompt
 t/win32/019-interactive-jobs.sh     interactive job control on a console
 t/win32/022-fg-job.sh               Ctrl-C to a job fg brought forward
 
-# Terminal mode is bash +m on the terminal (notes/library.md): bash's
-# screens are recorded under job control (-m), where the terminal's ^C
-# reaches only the foreground job and an ended job is reported at the
-# next prompt. Under +m the shell takes the terminal's ^C itself, and
-# drops ended jobs unreported: with "keys set +m" first, 058, 059 and
-# 146 match bash's screens. Under +m bash drops a ^C that comes as a
-# foreground program exits normally, and so does a run, whose wait polls
-# the program's exit where bash's takes SIGCHLD: a rare race in both.
-t/edit/057-jobctl.ed                ^Z stops nothing, no jobs/fg/bg of stopped jobs
-t/edit/058-wait-intr.ed             no "Done" report at the prompt (+m)
-t/edit/059-intr-subshell.ed         the shell's INT trap runs for the job's ^C (+m)
-t/edit/146-pipe-intr.ed             the shell's INT trap runs, the loop goes on (+m)
-# Hangups: leftovers are in the host's group, the terminal's foreground
-# group, so the kernel hangs them up as the host exits; bash's jobs were
-# in groups of their own
-t/edit/150-hangup-disown-h.ed       disown -h changes nothing: the kernel's HUP
-t/edit/153-hangup-source.ed         sleep & gets the kernel's HUP
-# A background level is a fiber of the run ($! is a virtual pid, as for
-# t/exec/877), and a nested ubhost, not its session's leader, has no
-# terminal mode, so its run's leftovers are killed as it ends
-t/edit/149-hangup-nohup.ed          $! is not a process (nohup's sleep does survive)
+# Terminal mode: a compound background job is a fiber of the run ($! is
+# a virtual pid, as for t/exec/877); a nested ubhost, not its session's
+# leader, has no terminal mode, so its run's leftovers are killed as it
+# ends; and a ( ) is a level, which ^Z can't stop (b2)
 t/edit/155-hangup-foreground.ed     the job's report shows a virtual $!
 t/edit/156-hangup-ignored.ed        the nested run kills its leftover, HUP ignored or not
+t/edit/168-stop-subshell.ed         ^Z does nothing to a ( ) in front
 # Windows native mode, failing on every POSIX build, the executable's too
 t/edit/082-native-drive.ed          native mode is Windows only
 t/edit/086-native-prompt.ed         native mode is Windows only
@@ -82,6 +67,10 @@ t/win32/012-ctrlc-young.sh          no Ctrl-C judging (Windows 7 and later; XP w
 # key is read before the trap runs (099)
 t/edit/097-history-shrinks.ed       a key handled before the resize's WINCH trap
 t/edit/099-nested-read.ed           a key read before the resize's WINCH trap
+# A ( ) loop's ^C that lands between its programs reaches the run only
+# by the host's forward, after the next program has started in the
+# host's group (b2: check for pending signals before such a spawn)
+t/edit/059-intr-subshell.ed         the loop goes on past a ^C between its programs
 
 # Limits: the run never sets the process's (ulimit keeps a table, as a
 # subshell's, for its programs), and its descriptor budget is the

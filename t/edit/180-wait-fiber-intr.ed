@@ -1,0 +1,12 @@
+# ^C during wait for a background loop interrupts the wait (130), and
+# the job goes on
+size 24 60
+rc PS1='$ '
+keys { while :; do sleep 0.1; done & } 2>/dev/null\r
+keys wait %1\r
+pause 300
+keys \C-c
+pause 300
+keys echo "w=$?"; kill -0 %1 && echo running; kill %1; sleep 0.2\r
+pause 600
+snap

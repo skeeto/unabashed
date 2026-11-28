@@ -1,0 +1,26 @@
+== snap 1
+$ { while :; do sleep 0.1; done & } 2>/dev/null
+$ wait %1
+^C
+$ echo "w=$?"; kill -0 %1 && echo running; kill %1; sleep 0.
+2
+w=130
+running
+[1]+  Terminated                 while :; do
+    sleep 0.1;
+done
+$
+@ 10,2
+== snap 2
+$ { while :; do sleep 0.1; done & } 2>/dev/null
+$ wait %1
+^C
+$ echo "w=$?"; kill -0 %1 && echo running; kill %1; sleep 0.
+2
+w=130
+running
+[1]+  Terminated                 while :; do
+    sleep 0.1;
+done
+$
+@ 10,2

@@ -1,0 +1,26 @@
+== snap 1
+$ { cat & } 2>/dev/null; sleep .3
+
+[1]+  Stopped                    cat
+$
+$ fg
+cat
+hi
+hi
+$ echo s=$?
+s=0
+$
+@ 10,2
+== snap 2
+$ { cat & } 2>/dev/null; sleep .3
+
+[1]+  Stopped                    cat
+$
+$ fg
+cat
+hi
+hi
+$ echo s=$?
+s=0
+$
+@ 10,2

@@ -1,0 +1,20 @@
+# exit with a running and a stopped job warns of the stopped one (not
+# right after jobs, which lets it go through); a
+# second exit leaves, ending the stopped job, and the running one lives
+# on in its own group (pty only: the wait line)
+size 24 60
+rc PS1='$ '
+keys { /bin/sleep 30 & } 2>/dev/null; echo $! >~/r\r
+keys /bin/sleep 30\r
+pause 300
+keys \C-z
+pause 300
+keys jobs -p %2 >~/s\r
+keys true\r
+keys exit\r
+pause 300
+keys exit\r
+wait
+after sleep 0.5; kill -0 $(cat ~/r) 2>/dev/null && echo running alive || echo running gone
+after kill -0 $(cat ~/s) 2>/dev/null && echo stopped alive || echo stopped gone
+after kill $(cat ~/r) $(cat ~/s) 2>/dev/null; kill -CONT $(cat ~/s) 2>/dev/null; true

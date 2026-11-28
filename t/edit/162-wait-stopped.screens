@@ -1,0 +1,24 @@
+== snap 1
+$ sleep 9
+^Z
+[1]+  Stopped                    sleep 9
+$ wait %1
+bash: warning: wait_for_job: job 1 is stopped
+$ echo w=$?
+w=148
+$ kill %1 && sleep .3
+[1]+  Terminated                 sleep 9
+$
+@ 9,2
+== snap 2
+$ sleep 9
+^Z
+[1]+  Stopped                    sleep 9
+$ wait %1
+bash: warning: wait_for_job: job 1 is stopped
+$ echo w=$?
+w=148
+$ kill %1 && sleep .3
+[1]+  Terminated                 sleep 9
+$
+@ 9,2

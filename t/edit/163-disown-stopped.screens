@@ -1,0 +1,22 @@
+== snap 1
+$ sleep 9
+^Z
+[1]+  Stopped                    sleep 9
+$ p=$(jobs -p); disown 2>~/e; sed 's/[0-9][0-9]*$/N/' ~/e; j
+obs; echo end
+bash: warning: deleting stopped job 1 with process group N
+end
+$ kill $p; kill -CONT $p
+$
+@ 8,2
+== snap 2
+$ sleep 9
+^Z
+[1]+  Stopped                    sleep 9
+$ p=$(jobs -p); disown 2>~/e; sed 's/[0-9][0-9]*$/N/' ~/e; j
+obs; echo end
+bash: warning: deleting stopped job 1 with process group N
+end
+$ kill $p; kill -CONT $p
+$
+@ 8,2

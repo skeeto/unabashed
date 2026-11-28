@@ -1,0 +1,13 @@
+# A background program that reads the terminal stops (TTIN), reported
+# at the next prompt, and fg gives it the terminal
+size 24 60
+rc PS1='$ '
+keys { cat & } 2>/dev/null; sleep .3\r
+pause 600
+keys \r
+keys fg\r
+pause 300
+keys hi\r
+keys \C-d
+keys echo s=$?\r
+snap

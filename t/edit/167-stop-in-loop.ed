@@ -1,0 +1,10 @@
+# ^Z of a program a loop runs stops the program, and the loop breaks
+size 24 60
+rc PS1='$ '
+keys for i in 1 2 3; do sleep 9; echo "i=$i $?"; done; echo "after $?"\r
+pause 300
+keys \C-z
+pause 300
+keys kill %1 && sleep .3\r
+pause 600
+snap

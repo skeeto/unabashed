@@ -1,0 +1,18 @@
+== snap 1
+$ f() { sleep 9; echo "in f $?"; }; f
+^Z
+[1]+  Stopped                    sleep 9
+in f 148
+$ kill %1 && sleep .3
+[1]+  Terminated                 sleep 9
+$
+@ 6,2
+== snap 2
+$ f() { sleep 9; echo "in f $?"; }; f
+^Z
+[1]+  Stopped                    sleep 9
+in f 148
+$ kill %1 && sleep .3
+[1]+  Terminated                 sleep 9
+$
+@ 6,2

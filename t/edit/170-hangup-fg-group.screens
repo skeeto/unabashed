@@ -1,0 +1,13 @@
+== snap 1
+$ echo one
+one
+$ /bin/sh -c '/bin/sleep 30 & echo $! >~/pid; /bin/sleep 30'
+
+@ 3,0
+== exited: signal 1
+== after cat ~/hist 2>&1
+echo one
+/bin/sh -c '/bin/sleep 30 & echo $! >~/pid; /bin/sleep 30'
+== after i=0; while kill -0 $(cat ~/pid) 2>/dev/null && [ $i -lt 10 ]; do sleep 0.1; i=$((i+1)); done; kill -0 $(cat ~/pid) 2>/dev/null && echo alive || echo gone
+gone
+== after kill $(cat ~/pid) 2>/dev/null; true

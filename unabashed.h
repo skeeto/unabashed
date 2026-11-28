@@ -176,8 +176,8 @@ typedef struct {
     // SIGCONT, with their groups (POSIX), or SIGTERM through softsig
     // (Windows; without softsig, none). It waits for the programs the
     // run started, not for what they started. 0: killed at once. Under
-    // UB_TERMINAL only a cancel ends them, each by its pid, and with a
-    // group it made of its own, not what else it started.
+    // UB_TERMINAL only a cancel ends them: each job by its group, and
+    // each other program by its pid, with a group it made of its own.
     int         linger;
 } ub_config;
 
@@ -209,28 +209,42 @@ enum { UB_SIGNALED = 0x100 };   // status: the shell died of signal (s&0xff)-128
 // a run started on another drive means the same by /
 enum { UB_SHARECONSOLE = 1, UB_SYSROOT = 2 };
 // ub_config.flags, POSIX (Windows refuses it with -UB_EINVAL): runs use
-// the terminal interactively, as bash +m on it would (notes/library.md).
-// The terminal is std[2]'s, else std[0]'s; with neither a terminal the
-// flag does nothing. With one, ub_run returns -UB_EINVAL unless the
-// host leads that terminal's session, its own group in front, and
-// passes its pid as ub_cmd.pid; and -UB_EBUSY while another run in the
-// process has the terminal (one at a time; runs may follow one
-// another). The host forwards each signal it gets, SIGCHLD too (from
-// 0.9.0), with ub_signal, plainly (without UB_GROUP), from a signal
-// thread, without delay (a program dead of ^C waits up to 250 ms for
-// the host's INT), with SIGCHLD blocked in every thread and its handler
-// without SA_NOCLDSTOP (else a foreground program's stop is polled for
-// every 16 ms), and on macOS catches SIGWINCH, SIGURG, SIGIO and SIGCHLD
-// (else discarded unseen). Programs stay in the host's session and group: the
-// terminal's ^C reaches them from the kernel, so the forwarded INT, QUIT
-// and TSTP reach every level of the run but no program. A hangup seen
-// on the terminal counts as the kernel's SIGHUP to the host, one per
-// hangup, whichever comes first: an interactive shell dies of it,
-// UB_SIGNALED|129, and the programs still in the host's group get
-// SIGHUP. A run that ends but by a cancel leaves its programs running,
-// the host's (they get the kernel's SIGHUP as the host exits: only those
-// that ignore HUP or left the session survive); a cancel ends them, with
-// the linger, but not what they started in the host's group. A run may
+// the terminal interactively, as bash on it would, an interactive run
+// with job control (-m) (notes/library.md). The terminal is std[2]'s,
+// else std[0]'s; with neither a terminal the flag does nothing. With
+// one, ub_run returns -UB_EINVAL unless the host leads that terminal's
+// session, its own group in front, and passes its pid as ub_cmd.pid;
+// and -UB_EBUSY while another run in the process has the terminal (one
+// at a time; runs may follow one another). The host forwards each
+// signal it gets, SIGCHLD too (from 0.9.0), with ub_signal, plainly
+// (without UB_GROUP), from a signal thread, without delay (a program
+// dead of ^C waits up to 250 ms for the host's INT), with SIGCHLD
+// blocked in every thread and its handler without SA_NOCLDSTOP (else a
+// foreground program's stop is polled for every 16 ms), and on macOS
+// catches SIGWINCH, SIGURG, SIGIO and SIGCHLD (else discarded unseen).
+// Programs in front, alone or as a pipeline of programs, lead a group
+// of their own, which holds the terminal until it ends or stops
+// (tcgetpgrp names it; the host must not tcsetpgrp meanwhile): the
+// terminal's ^C, ^\ and ^Z reach that job from the kernel, and a
+// stopped job waits for fg or bg. Such groups start by fork(), so the
+// host's pthread_atfork handlers run. A forwarded INT, QUIT or TSTP is
+// the terminal's (every level of the run, no program) only while the
+// host's group holds the terminal, else the shell's own. Shell code
+// (( ), mixed pipelines, background jobs of shell code, coprocs) stays
+// in the host's group and can't stop: its background jobs ignore INT
+// and QUIT, read the null device unless redirected, and fg refuses
+// them. suspend and kill -STOP $$ are refused. A hangup seen on the
+// terminal counts as the kernel's SIGHUP to the host, one per hangup,
+// whichever comes first: an interactive shell dies of it,
+// UB_SIGNALED|129, having sent its jobs SIGHUP (SIGCONT too if stopped)
+// but those marked with disown -h, and the programs still in the
+// host's group get SIGHUP. A run that ends but by a cancel leaves its
+// programs running: jobs outlive the host, as bash's do (one with a
+// stopped program gets SIGHUP and SIGCONT, as an orphaned group would),
+// and those in the host's group get the kernel's SIGHUP as the host
+// exits (only those that ignore HUP or left the session survive). A
+// cancel ends every program and group the run started, with the
+// linger, but not what they started in the host's group. A run may
 // change the mode of its session's terminal, and no other (the line
 // editor, read -s), and blocks SIGTTIN and SIGTTOU in its thread until
 // it returns. As it ends, however it ends, it gives the terminal back:
@@ -257,7 +271,8 @@ int    ub_run(ub_os *, ub_cmd const *);
 // (host numbering) to the run, or with UB_GROUP to the run and every
 // program it started, as a terminal would. Under UB_TERMINAL, UB_GROUP
 // says the terminal sent it, which reached the programs already: every
-// level of the run gets it, and no program. SIGCHLD only wakes the run,
+// level of the run gets it, and no program (to interrupt a job in
+// front, write the terminal's VINTR character instead). SIGCHLD only wakes the run,
 // to look for its programs' stops (the run reaps them, and runs CHLD
 // traps, on its own); before 0.9.0 it was a signal to the shell, so
 // forward it only to 0.9.0 and later. 0, or -UB_EINVAL.

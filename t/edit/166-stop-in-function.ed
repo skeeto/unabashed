@@ -1,0 +1,11 @@
+# ^Z of a program a function runs stops the program, and the function
+# goes on with 148
+size 24 60
+rc PS1='$ '
+keys f() { sleep 9; echo "in f $?"; }; f\r
+pause 300
+keys \C-z
+pause 300
+keys kill %1 && sleep .3\r
+pause 600
+snap

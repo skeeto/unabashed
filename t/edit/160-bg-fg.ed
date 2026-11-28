@@ -1,0 +1,20 @@
+# A stopped job continued in the background with bg, brought to the
+# front with fg and stopped again, then with %1, and ended by ^C
+size 24 60
+rc PS1='$ '
+keys sleep 9\r
+pause 300
+keys \C-z
+pause 300
+keys bg\r
+pause 300
+keys fg\r
+pause 300
+keys \C-z
+pause 300
+keys %1\r
+pause 300
+keys \C-c
+pause 300
+keys echo s=$?\r
+snap

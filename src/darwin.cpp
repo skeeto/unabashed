@@ -40,8 +40,29 @@ static void stattimes(Stat *r, struct stat *s)
     r->ctime = (i64)s->st_ctimespec.tv_sec*1000000000 + s->st_ctimespec.tv_nsec;
 }
 
-static b32 closerange(i32, i32)
+static b32 closerange(i32 lo, i32 hi)
 {
+    if constexpr (LIBMODE) {
+        // No such call, and the host's limit may be in the millions: the
+        // open ones, as the kernel lists them, a buffer at a time (closed
+        // ones leave the list), unless the buffer fills with ones kept
+        for (;;) {
+            struct proc_fdinfo fds[128];
+            i32 len = proc_pidinfo(getpid(), PROC_PIDLISTFDS, 0, fds, sizeof(fds));
+            if (len <= 0) return 0;
+            i32 n      = len / (i32)sizeof(*fds);
+            b32 closed = 0;
+            for (i32 i = 0; i < n; i++) {
+                i32 fd = fds[i].proc_fd;
+                if (fd>=lo && (hi<0 || fd<=hi)) {
+                    close(fd);
+                    closed = 1;
+                }
+            }
+            if (n < countof(fds)) return 1;
+            if (!closed) return 0;
+        }
+    }
     return 0;  // no such call: one at a time
 }
 

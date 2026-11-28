@@ -1,0 +1,14 @@
+# jobs lists stopped jobs: one the terminal's ^Z stopped as Stopped,
+# one kill -STOP stopped as Stopped (signal); jobs -l with their pids
+# (hidden here)
+size 24 60
+rc PS1='$ '
+keys sleep 9\r
+pause 300
+keys \C-z
+pause 300
+keys { sleep 8 & } 2>/dev/null; kill -STOP $!; sleep .3\r
+pause 600
+keys jobs\r
+keys jobs -l >~/j; sed 's/ *[0-9][0-9]* / PID /' ~/j\r
+snap

@@ -1,0 +1,10 @@
+# A hangup with a disowned job: the shell writes its history, and the
+# job, in a group of its own, lives on (pty only)
+size 24 60
+rc PS1='$ '
+rc HISTFILE=~/hist
+keys { /bin/sleep 30 & } 2>/dev/null; echo $! >~/pid; disown\r
+hangup
+after cat ~/hist 2>&1
+after i=0; while kill -0 $(cat ~/pid) 2>/dev/null && [ $i -lt 10 ]; do sleep 0.1; i=$((i+1)); done; kill -0 $(cat ~/pid) 2>/dev/null && echo alive || echo gone
+after kill $(cat ~/pid) 2>/dev/null; true

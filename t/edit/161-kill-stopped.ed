@@ -1,0 +1,12 @@
+# kill of a stopped job ends it (bash continues it to take the TERM),
+# reported Terminated before the next prompt
+size 24 60
+rc PS1='$ '
+keys sleep 9\r
+pause 300
+keys \C-z
+pause 300
+keys kill %1 && sleep .3\r
+pause 600
+keys jobs; echo end\r
+snap

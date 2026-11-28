@@ -1,0 +1,14 @@
+== snap 1
+$ seq 3 | while read x; do sleep 10; done
+^C
+$ echo s=$?
+s=130
+$
+@ 4,2
+== snap 2
+$ seq 3 | while read x; do sleep 10; done
+^C
+$ echo s=$?
+s=130
+$
+@ 4,2

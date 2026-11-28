@@ -529,8 +529,8 @@ static char *lib_tmpdir(Os *os)
 }
 
 // Programs start sessions of their own, apart from the host's terminal,
-// but in terminal mode, where they stay in the host's session and group,
-// as under bash +m: /dev/tty opens, and the terminal's ^C reaches them.
+// but in terminal mode, where they stay in the host's session, in its
+// group or a job's: /dev/tty opens, and the terminal's ^C reaches them.
 static b32 lib_ownsession()
 {
     Lib *l = curlib;
@@ -1453,6 +1453,10 @@ static void runmain(Os *os, void *arg)
     }
     info.pid  = l->pid;
     info.ppid = cmd->ppid ? cmd->ppid : getpid();
+    // Job control in terminal mode: termsetup found the host leading
+    // its session with its group in front, so the shell starts as its
+    // group's leader (startpgid == pid), and an interactive run with -m
+    if (l->term) info.pgid = getpgrp();
     info.uid  = getuid();
     info.euid = geteuid();
     info.gid  = getgid();
