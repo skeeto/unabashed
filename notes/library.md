@@ -221,7 +221,13 @@ the records list, without calling the core.
 
   The run owns and closes the duplicates. Any other descriptor is EBADF
   inside the run, and nothing of the host's is made inheritable outside
-  `spawnlock`.
+  `spawnlock`. A `ub_cmd.std` of -1 (Windows also 0) is the null device,
+  and `UB_CLOSED` none: that std is closed for the run and its programs,
+  as for the executable started without it. A POSIX host that passes
+  it for one closed on entry holds that number open until `ub_run`
+  returns (`/dev/null` will do), so that none of the library's own
+  descriptors takes the number (`/dev/fd/0` would name it). Any other
+  value must be open.
 - **Nothing is left behind.** After `ub_run` returns, no thread,
   mapping, descriptor, handle, child or zombie remains. Three
   exceptions:
@@ -606,8 +612,6 @@ the suite tests that fail through the drop-in, with reasons:
   lost until one of them renames it.
 - `ulimit` keeps a table for the run's programs, as a subshell's; the
   run's own writes, descriptors and stack are not limited by it.
-- `ub_cmd.std` has no closed descriptor: ubhost passes the null device
-  (-1) for one closed on entry.
 - A background level's open of a FIFO with no peer blocks the whole
   run, its own other levels too.
 

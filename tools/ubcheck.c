@@ -413,6 +413,7 @@ typedef struct Case {
     int         linger;     // ub_config.linger
     int         pty;        // std[0] a fresh pty's slave, and --norc
     int         flags;      // ub_config.flags
+    int         closed;     // bit i: std[i] UB_CLOSED
 } Case;
 
 static int extraflags;  // or'd into every case's ub_config.flags
@@ -581,6 +582,9 @@ static int runcase(Case const *c, char *out, size_t outlen, double *secs)
                            envbash, c->envx, 0};
         memcpy(baseenv, v, sizeof(v));
         cmd.env = baseenv;
+    }
+    for (int i = 0; i < 3; i++) {
+        if (c->closed & 1<<i) cmd.std[i] = UB_CLOSED;
     }
     int p[2] = {-1, -1};
     if (c->hostfd && !hostpipe(p)) {
@@ -1874,6 +1878,14 @@ static int check(char *argv0, int quick)
          "a=1\nb=1"},
         {"exec", "exec true; echo no", 0},
         {"exec >&-", "exec >&-; echo x 2>/dev/null; true", 0},
+        // UB_CLOSED: no descriptor, as bash started with it closed has
+        // none (a /dev/null would read empty and take writes)
+        {"closed stdin",
+         "read x 2>/dev/null; echo r=$?; : 2>/dev/null 3<&0 || echo nodup;"
+         " sh -c 'exit 4'; echo s=$?", 0, "r=1\nnodup\ns=4\n", .closed = 1},
+        {"closed stdout",
+         "echo x 2>/dev/null; echo e=$? >&2; : 2>/dev/null 3>&1 || echo nodup >&2;"
+         " sh -c 'exit 4'; echo s=$? >&2", 0, "e=1\nnodup\ns=4\n", .closed = 2},
         {"ulimit -n", "ulimit -n 64; ulimit -n; sh -c 'ulimit -n'", 0, "64\n64"},
         {"ulimit -f", fsize, 0, "s=153"},
         // The mask is the run's alone (the snapshots have the host's):

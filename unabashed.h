@@ -191,7 +191,8 @@ typedef struct {
     char const *const *env;     // "NAME=value", null-terminated; 0: the host's
     char const        *cwd;     // absolute; 0: the host's
     intptr_t           std[3];  // fd or HANDLE; -1 (Windows also 0): the
-                                // null device
+                                // null device; UB_CLOSED: none, as for a
+                                // process started with it closed
     int                nfds;    // more descriptors, as if inherited
     ub_fd const       *fds;     // (fd 3 and up)
     int64_t            pid;     // $$; 0: a unique virtual pid; POSIX
@@ -200,6 +201,7 @@ typedef struct {
     uint64_t           sigign;  // bit n-1: signal n ignored at entry
 } ub_cmd;
 
+enum { UB_CLOSED = -2 };        // ub_cmd.std: no descriptor (EBADF)
 enum { UB_GROUP = 0x100 };      // or'd into ub_signal's sig
 enum { UB_SIGNALED = 0x100 };   // status: the shell died of signal (s&0xff)-128
 // ub_config.flags, Windows. UB_SYSROOT: with no root, / is the system

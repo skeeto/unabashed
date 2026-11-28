@@ -996,9 +996,16 @@ static void runmain(Os *os, void *arg)
     info.sigign  = l->entryign;
 
     // The run's own copies of the host's handles, which it closes: one
-    // object for equal values, as the executable has for its own
+    // object for equal values, as the executable has for its own. For
+    // UB_CLOSED none, as the executable has none for a missing one.
     uz *hostv = alloc<uz>(a, 3 + cmd->nfds);
     for (i32 i = 0; i < 3; i++) {
+        if (cmd->std[i] == UB_CLOSED) {
+            hostv[i]         = 0;
+            info.std[i]      = BADHANDLE;
+            info.stdflags[i] = 0;
+            continue;
+        }
         uz host = (uz)cmd->std[i];
         uz h    = runhandle(l, host);
         Wobj *w = 0;
@@ -1014,7 +1021,7 @@ static void runmain(Os *os, void *arg)
         info.std[i]      = (Handle)h;
         info.stdflags[i] = handleaccess(os, h);
     }
-    l->errh = (uz)info.std[2];
+    l->errh = info.std[2]==BADHANDLE ? 0 : (uz)info.std[2];
     info.inherit = alloc<InheritFd>(a, cmd->nfds);
     for (i32 i = 0; i < cmd->nfds; i++) {
         uz host = (uz)cmd->fds[i].h;

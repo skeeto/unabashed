@@ -762,6 +762,7 @@ typedef struct Case {
     int         softkeep;   // with linger: softsig only logs, the program
                             // keeps running
     int         ondrive;    // start in drive, a spare letter mapped to $T
+    int         closed;     // bit i: std[i] UB_CLOSED
 } Case;
 
 static char     drive[4];      // "X:/", or empty if none could be mapped
@@ -954,6 +955,9 @@ static int runcase(Case const *c, char *out, int outlen, double *secs, Snap *lef
     cmd.std[0] = c->hostpipe ? (intptr_t)pr : -1;
     cmd.std[1] = (intptr_t)f;
     cmd.std[2] = (intptr_t)f;
+    for (int i = 0; i < 3; i++) {
+        if (c->closed & 1<<i) cmd.std[i] = UB_CLOSED;
+    }
     if (c->ondrive) cmd.cwd = drive;
     cmd.pid    = c->pid ? c->pid : c->hooks & H_TRACE ? TRACEPID : 0;
     Stopper s = {os, c->stopms, c->stopsig, 0};
@@ -1393,6 +1397,13 @@ static int check(int quick)
          "a=1\nb=1"},
         {"exec", "exec true; echo no", 0},
         {"exec >&-", "exec >&-; echo x 2>/dev/null; true", 0},
+        // UB_CLOSED: no handle, as the executable has for a missing one
+        {"closed stdin",
+         "read x 2>/dev/null; echo r=$?; : 2>/dev/null 3<&0 || echo nodup;"
+         " sh -c 'exit 4'; echo s=$?", 0, "r=1\nnodup\ns=4\n", .closed = 1},
+        {"closed stdout",
+         "echo x 2>/dev/null; echo e=$? >&2; : 2>/dev/null 3>&1 || echo nodup >&2;"
+         " sh -c 'exit 4'; echo s=$? >&2", 0, "e=1\nnodup\ns=4\n", .closed = 2},
         {"ulimit -n", "ulimit -n 64; ulimit -n", 0, "64"},
         {"set -m", "set -m; sleep 0 & wait; echo ok", 0, "ok"},
         {"suspend", "suspend 2>/dev/null; echo s=$?", 0, "s=1"},

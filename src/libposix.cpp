@@ -1322,10 +1322,13 @@ static void runmain(Os *os, void *arg)
     // The run's own copies of the host's descriptors, which it closes. A
     // host descriptor that is not open is the host's error. One the run
     // has no descriptor to copy to (a low ulimit -n, its budget) it goes
-    // without, as the executable goes without one its parent closed
+    // without, as the executable goes without one its parent closed, and
+    // so it goes without UB_CLOSED's
     for (i32 i = 0; i < 3; i++) {
         i32 fd;
-        if (cmd->std[i] < 0) {
+        if (cmd->std[i] == UB_CLOSED) {
+            fd = -1;
+        } else if (cmd->std[i] < 0) {
             fd = highfd(open("/dev/null", O_RDWR|O_CLOEXEC));
         } else {
             fd = hostcopy(os, (i32)cmd->std[i]);

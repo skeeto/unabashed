@@ -82,14 +82,6 @@ t/win32/012-ctrlc-young.sh          no Ctrl-C judging (Windows 7 and later; XP w
 t/edit/097-history-shrinks.ed       a key handled before the resize's WINCH trap
 t/edit/099-nested-read.ed           a key read before the resize's WINCH trap
 
-# A closed std descriptor: the contract has none (ub_cmd.std -1 is the
-# null device, and one not open is the host's error), so ubhost passes
-# the null device for it, where bash finds it closed (EBADF)
-t/exec/1056-start-no-stdin.sh       fd 0 closed: reads see end of file, dups work
-t/exec/1057-start-no-stdout.sh      fd 1 or 2 closed: writes and dups succeed
-t/exec/1058-start-no-input.sh       commands read from a closed fd 0 are none (0, not 126)
-t/posix/013-closed-std-in-job.sh    a job's dup of a closed fd 1 or 2 succeeds
-
 # Limits: the run never sets the process's (ulimit keeps a table, as a
 # subshell's, for its programs), and its descriptor budget is the
 # host's process's, beside the host's own and the run's copies of std
