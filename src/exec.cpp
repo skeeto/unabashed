@@ -3205,6 +3205,7 @@ static i32 runexternal(Shell *sh, Arena a, Str *argv, iz argc, Slice<Str> env,
         sh->ppid = sh->parentpid;
         sh->inplacenow   = 0;
         sh->exectty      = 0;
+        sh->attail       = 0;  // exec's: its commands are the script's own
         sh->inplace.node = 0;
         sh->jobs   = 0;
         sh->curjob = sh->prevjob = 0;

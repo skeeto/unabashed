@@ -151,6 +151,19 @@ static b32 trapignored(Shell *sh, i32 sig)
 static b32 shelltop(Shell *);
 static b32 interactivetop(Shell *);
 
+// The signals an EXIT trap runs first for: those whose default action
+// ends the process, but PROF, a profiler's, as bash.
+static b32 sigkills(i32 sig)
+{
+    switch (sig) {
+    case 1: case 2: case 3: case 4: case 5: case 6: case 7: case 8:
+    case 10: case 11: case 12: case 14: case 15: case 24: case 25:
+    case 26: case 31:
+        return 1;
+    }
+    return 0;
+}
+
 // How the process should handle a real signal, per the table of its
 // outermost level (the shell, or a background job in its process): caught when trapped, or when an EXIT trap should run first.
 static void updatesigmode(Shell *sh, i32 sig)
@@ -173,13 +186,8 @@ static void updatesigmode(Shell *sh, i32 sig)
         hup  = 1;
     } else if (interactivetop(sh) && sh->shellpgid && sig>=20 && sig<=22) {
         mode = SIGM_IGNORE;  // TSTP TTIN TTOU: under job control
-    } else if (trapset(sh, TRAP_EXIT)) {
-        switch (sig) {
-        case 1: case 2: case 3: case 4: case 5: case 6: case 7: case 8:
-        case 10: case 11: case 12: case 14: case 15: case 24: case 25:
-        case 26: case 31:  // not PROF: a profiler's, as bash
-            mode = SIGM_CATCH;  // run the EXIT trap, then die
-        }
+    } else if (trapset(sh, TRAP_EXIT) && sigkills(sig)) {
+        mode = SIGM_CATCH;  // run the EXIT trap, then die
     }
     if (mode==SIGM_CATCH && (sh->entryign & sigbit(sig))) mode = SIGM_CLAIM;
     os_sigmode(sh->os, sig, mode);
@@ -187,6 +195,23 @@ static void updatesigmode(Shell *sh, i32 sig)
     s->caught = mode==SIGM_DEFAULT || mode==SIGM_IGNORE ? s->caught & ~sigbit(sig)
                                                         : s->caught | sigbit(sig);
     s->fatal  = hup ? s->fatal | sigbit(sig) : s->fatal & ~sigbit(sig);
+}
+
+// An interactive shell's exec waits in its program's place (execpid).
+// bash's exec'd program is $$, so signals sent to the shell reach the
+// program (ossignals): the shell catches those that would end it,
+// unless ignored, while the program runs. Off: as the traps say again.
+static void execsigs(Shell *sh, b32 on)
+{
+    for (i32 sig = 1; sig < NSIGNAL; sig++) {
+        if (!sigkills(sig)) continue;
+        if (!on) {
+            updatesigmode(sh, sig);
+        } else if (!trapignored(sh, sig) && !((sh->hardign|sh->entryign) & sigbit(sig))) {
+            os_sigmode(sh->os, sig, SIGM_CATCH);
+            sh->sched->caught |= sigbit(sig);
+        }
+    }
 }
 
 // Set (cmd.data), ignore (empty cmd) or reset (null cmd) a trap.
@@ -620,8 +645,13 @@ static b32 ossignals(Sched *s)
         }
     }
     if (own && s->top && s->top->execpid) {
-        // the process is its program, as bash would have exec'd it
-        for (u64 m = own; m; m &= m-1) {
+        // the process is its program, as bash would have exec'd it; a
+        // terminal's program had the kernel's WINCH already
+        u64 pass = own;
+        if constexpr (LIBMODE) {
+            if (lib_term(s->os)) pass &= ~sigbit(28);
+        }
+        for (u64 m = pass; m; m &= m-1) {
             os_kill(s->os, s->top->execpid, __builtin_ctzll(m)+1);
         }
     } else if (own && s->top) {

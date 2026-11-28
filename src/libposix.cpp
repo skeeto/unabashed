@@ -220,6 +220,11 @@ static b32 lib_sysroot(Os *)
     return 0;  // Windows only
 }
 
+static b32 lib_term(Os *os)
+{
+    return ((Lib *)os)->term;
+}
+
 static void wakeup(Lib *l)
 {
     u8 c = 0;

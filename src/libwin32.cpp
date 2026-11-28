@@ -211,6 +211,11 @@ static b32 lib_sysroot(Os *os)
     return !!(((Lib *)os)->cfg.flags & UB_SYSROOT);
 }
 
+static b32 lib_term(Os *)
+{
+    return 0;  // POSIX only
+}
+
 static c16 *lib_tmpdir(Os *os)
 {
     return ((Lib *)os)->tmpdir;

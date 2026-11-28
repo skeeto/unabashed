@@ -6,6 +6,8 @@ static void histsave(Shell *);                     // history.cpp
 static void execjobctloff(Shell *);                // jobs.cpp
 static void jobctlon(Shell *);                     // jobs.cpp
 static void updatesigmode(Shell *, i32 sig);       // trap.cpp
+static void execsigs(Shell *, b32 on);             // trap.cpp
+static b32  interactivetop(Shell *);               // trap.cpp
 static b32  exitwarning(Shell *);                  // jobs.cpp
 
 static Str helpsynopsis(Shell *, Str name);  // help.cpp
@@ -4509,10 +4511,23 @@ static i32 b_exec(Shell *sh, Str *args, iz nargs, Arena scratch)
             // As bash, its path in full (full_pathname), in messages and
             // a script's $0, allocated before scratch is passed on
             Str whole = fullpathname(sh, &scratch, found);
+            // An interactive shell waits for it, in its place: signals
+            // sent to $$ go to it (execpid), as to bash's exec'd program,
+            // and a hangup sends the jobs nothing
+            b32 inplace = interactivetop(sh);
+            if (inplace) {
+                sh->attail = 1;
+                sh->execed = 1;
+                execsigs(sh, 1);
+            }
             sh->inplacenow = 1;  // a script without #! takes the shell's place
             status = runexternal(sh, scratch, argv, nargs-i, env, whole, argv0.data!=0);
             sh->inplacenow = 0;
             sh->execing = 0;
+            if (inplace) {
+                sh->attail = 0;
+                execsigs(sh, 0);
+            }
         }
     }
     if (ttydflt) {
@@ -4520,6 +4535,7 @@ static i32 b_exec(Shell *sh, Str *args, iz nargs, Arena scratch)
         for (i32 sig = 20; sig <= 22; sig++) updatesigmode(sh, sig);
     }
     if (failed && ((sh->shopt[S_EXECFAIL] && !sh->subshell) || sh->interactive)) {
+        sh->execed = 0;
         if (jobctl && !sh->subshell) jobctlon(sh);  // as bash's restart_job_control
         if (tried && !clear && !sh->inplace.paren) {
             // bash lowered SHLVL for it and raises it again, exported
