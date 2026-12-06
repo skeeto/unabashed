@@ -340,11 +340,22 @@ degrades when refused:
     in turn where the file is refused, and TEMP first for msys mode's
     named files (a procsub read by name);
   - named pipes (`\\.\pipe\unabashed-*`), whose creation a token's
-    denial fails at once with EACCES rather than retrying names;
+    denial fails at once with EACCES rather than retrying names; a
+    pipe's later instances (a procsub's bridge) are made with the
+    token's default DACL, since the named-pipe file system otherwise
+    gives them a descriptor of its own that a write-restricted token
+    can't open;
   - job objects: programs run without one where assignment is refused;
   - the signal paths (chansend, softsig, TerminateProcess);
   - the console's classification of std;
-  - advapi32 for entropy.
+  - advapi32 for entropy, and for the token's default DACL above.
+
+  A host under a write-restricted token must make that token's default
+  DACL grant a restricting SID (the logon SID, say), or what the run
+  makes for itself (pipes, events, its programs' processes) is
+  read-only to it. Programs built on the MSYS2 or Cygwin runtime (Git
+  for Windows' tools) fail to start under such a token ("couldn't
+  create signal pipe"); w64devkit's busybox and native programs run.
 
 A refusal by the system reads as its error (`f: Permission denied`, or
 macOS's `Operation not permitted`), never a hook's reason. The confined
@@ -973,6 +984,17 @@ access(2) passes but Landlock refuses, run jobs, pipelines, procsubs
 and kill, and on Linux try `kill -0` of an idle host thread's id ($HT,
 refused). `ubhost --confine DIR[,DIR...][,-HIDDEN] ARGS` runs `ubhost
 ARGS` so confined, writes beneath the DIRs only.
+
+**`ubhost.exe --check --confined`** (Windows) runs the check in a child
+under a write-restricted token, as a host may start: administrators
+denied, privileges dropped, the logon SID, Everyone and RESTRICTED as
+the restricting SIDs, the default DACL granting the logon SID, in a
+kill-on-close job. Its TMP and TEMP are %TMP%\ubcheck.c, the one
+directory granted to the logon SID, and the parent maps the spare drive
+letter the token can't (UBCHECK_DRIVE). Confined-only cases write to
+%USERPROFILE% (refused) and in TMP, make a 200 KiB here-document there
+(asked as HEREDOC), run jobs, pipelines and procsubs, and run busybox.
+`ubhost.exe --confine ARGS` runs `ubhost ARGS` under that token.
 
 **The terminal cases** (POSIX) each run in a child of the check that
 leads a fresh pty's session, its group in front, the pty its descriptors

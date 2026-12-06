@@ -89,6 +89,7 @@ W32(int,       ResetEvent(uintptr_t));
 W32(int,       CreateDirectoryW(uint16_t const *, void *));
 W32(int,       RemoveDirectoryW(uint16_t const *));
 W32(int,       SetEnvironmentVariableW(uint16_t const *, uint16_t const *));
+W32(int,       GetEnvironmentVariableW(uint16_t const *, uint16_t *, int));
 
 static int strcmp(char const *a, char const *b)
 {
@@ -766,7 +767,7 @@ typedef struct Case {
 } Case;
 
 static char     drive[4];      // "X:/", or empty if none could be mapped
-static uint16_t drivew[3];     // "X:"
+static uint16_t drivew[3];     // "X:" to remove, or empty if given
 
 // A signal to a program, as a host would deliver it: logged, and the
 // program ended with the signal's status
@@ -1152,7 +1153,7 @@ static int checkcase(Case const *c, int reps)
 static char const concurrent[] =
     "x=$(seq 50 | sort -rn | head -3); echo $x; (echo sub) | cat\n"
     "cat <<E\nhere\nE\n"
-    "f=ubcheck.f.$$; echo f > $f; read y < $f; rm $f; echo $y\n"
+    "f=$T/ubcheck.f.$$; echo f > $f; read y < $f; rm $f; echo $y\n"
     "{ echo bg; } & wait; for i in 1 2 3; do echo $i; done | tr '\\n' ' '; echo\n";
 static char const concurrentout[] = "50 49 48\nsub\nhere\nf\nbg\n1 2 3 \n";
 static int concfails;
@@ -1309,7 +1310,10 @@ static int checkconcurrent(int threads, int reps)
     return ok;
 }
 
-static int check(int quick)
+// confined: run by "ubhost --check --confined" under a write-restricted
+// token (ubhostw.c), with TMP and TEMP its own directory: the
+// confined-only cases too
+static int check(int quick, int confined)
 {
     outh = GetStdHandle(-11);
     // As the contract asks, the host keeps its own handles from programs
@@ -1362,7 +1366,16 @@ static int check(int quick)
     SetEnvironmentVariableW(u"_", u"/usr/bin/ubhost");
 
     // A spare drive letter for $T, as subst makes one (DefineDosDevice
-    // needs no rights), for runs that start on another drive
+    // needs no rights), for runs that start on another drive. Confined,
+    // where a write-restricted token may not, the parent maps one and
+    // names it in UBCHECK_DRIVE
+    uint16_t given[4] = {0};
+    if (GetEnvironmentVariableW(u"UBCHECK_DRIVE", given, 4)==2 && given[1]==':') {
+        drive[0] = (char)given[0];
+        drive[1] = ':';
+        drive[2] = '/';
+    }
+    SetEnvironmentVariableW(u"UBCHECK_DRIVE", 0);
     unsigned used = GetLogicalDrives();
     for (int i = 25; i>=3 && !drive[0]; i--) {
         if (used>>i & 1) continue;
@@ -1391,7 +1404,8 @@ static int check(int quick)
     snapinit(&report, 1<<14);
     snapshot(&before);
     snapshot(&after);
-    sput(&report, quick ? "ubhost --check --quick\n" : "ubhost --check\n");
+    sput(&report, quick ? "ubhost --check --quick" : "ubhost --check");
+    sput(&report, confined ? " --confined\n" : "\n");
     line(&report);
 
     Case cases[] = {
@@ -1691,6 +1705,26 @@ static int check(int quick)
     Case again = {"a run after the sweep", "echo ok", 0, "ok"};
     fails += !checkcase(&again, 1);
 
+    // Under the token, what the system refuses fails as it does, and what
+    // the library makes itself (here-documents' files, named pipes, jobs)
+    // works
+    Case ccases[] = {
+        {"confined: writes refused", "f=\"$USERPROFILE/.ubcheck.$$\"; echo x 2>/dev/null >\"$f\";"
+         " echo s=$?; rm -f \"$f\"", 0, "s=1\n"},
+        {"confined: writes in TMP", "echo x >$T/w; cat $T/w; rm $T/w", 0, "x\n"},
+        {"confined: here-document", "x=$(printf %0204800d 0);"
+         " cat <<E | wc -c\n$x\nE", 0, "204801", .hooks = H_ACCESS,
+         .log = "HEREDOC TEMPFILE rwcx $TMP"},
+        {"confined: programs", "sleep 1 & p=$!; kill $p; wait $p; echo w=$?; echo a | tr a b;"
+         " cat <(echo c); echo d > >(cat); wait; echo end", 0, "b\nc\nd\nend"},
+        {"confined: busybox", "ls $T >/dev/null && sort <<E\nb\na\nE\n", 0, "a\nb\n"},
+    };
+    if (confined) {
+        for (int i = 0; i < (int)(sizeof(ccases)/sizeof(*ccases)); i++) {
+            fails += !checkcase(ccases+i, reps);
+        }
+    }
+
     // 32-bit: four runs fit in 2 GiB of address space, beside the host's
     fails += !checkconcurrent(sizeof(void *)==8 ? 8 : 4, quick ? 5 : 20);
 
@@ -1724,7 +1758,7 @@ static int check(int quick)
         char name[8] = {'w', (char)(i<10 ? '0'+i : '0'+i/10), (char)(i<10 ? 0 : '0'+i%10), 0};
         DeleteFileW(tfile(tbuf, name));
     }
-    if (drive[0]) DefineDosDeviceW(2, drivew, 0);  // DDD_REMOVE_DEFINITION
+    if (drivew[0]) DefineDosDeviceW(2, drivew, 0);  // DDD_REMOVE_DEFINITION
     RemoveDirectoryW(tfile(tbuf, "d"));
     RemoveDirectoryW(twide);
     sputd(&report, fails);

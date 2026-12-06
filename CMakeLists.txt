@@ -204,7 +204,7 @@ set_target_properties(ubhost PROPERTIES OUTPUT_NAME ubhost${SUFFIX})
 if(WIN32)
   # No C runtime: ubhostw.c brings the mem* and strlen the library needs
   target_link_options(ubhost PRIVATE -nostartfiles -nostdlib)
-  target_link_libraries(ubhost PRIVATE kernel32 gcc)
+  target_link_libraries(ubhost PRIVATE kernel32 advapi32 gcc)
   if(BITS32)
     target_link_options(ubhost PRIVATE ${XP} -Wl,--large-address-aware)
     add_executable(ubtiny tools/ubtiny.c)

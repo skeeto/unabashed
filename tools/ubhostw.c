@@ -8,12 +8,15 @@
 // directory, the host itself its shell (root and self).
 //
 // "ubhost --check [--quick]" checks the host contract instead
-// (ubcheckw.c), and "ubhost --fds" exits with 100 plus the number of
+// (ubcheckw.c), "ubhost --check [--quick] --confined" checks it in a
+// child under a write-restricted token (see confined), "ubhost
+// --confine ARGS" runs "ubhost ARGS" under that token, and "ubhost
+// --fds" exits with 100 plus the number of
 // inheritable handles it has, or 0 for none (the check's probe).
 // "ubhost --wrap PATH LINE" is a spawn hook's wrapper (see wrap).
 //
 // $ cc -O2 -nostartfiles -nostdlib -o ubhost.exe tools/ubhost.c
-//       libunabashed.obj -lkernel32 -lgcc
+//       libunabashed.obj -lkernel32 -ladvapi32 -lgcc
 // Included by ubhost.c.
 // This is free and unencumbered software released into the public domain.
 #include <stddef.h>
@@ -337,6 +340,166 @@ static unsigned wrap(uint16_t *args)
     return code;
 }
 
+// "ubhost --check [--quick] --confined": the check in a child confined
+// as a host may confine itself, with a write-restricted token (writes
+// only where the logon session, Everyone or RESTRICTED may write; reads
+// as before) at the caller's integrity, its privileges and
+// Administrators dropped as sandbox.cpp drops them, in a kill-on-close
+// job. Its TMP and TEMP are a directory of its own that the logon
+// session may modify, where its $T is made.
+typedef struct { void *sid; unsigned attrs; } SidAttr;  // SID_AND_ATTRIBUTES
+typedef struct { uint8_t v[6]; } SidAuth;
+typedef struct {
+    unsigned  perms;
+    int       mode;
+    unsigned  inherit;
+    void     *multiple;
+    int       multop, form, type;
+    void     *name;
+} ExplicitAccess;  // EXPLICIT_ACCESS_W, a TRUSTEE_W by SID
+W32(int,       OpenProcessToken(uintptr_t, unsigned, uintptr_t *));
+W32(int,       GetTokenInformation(uintptr_t, int, void *, int, int *));
+W32(int,       CreateRestrictedToken(uintptr_t, unsigned, unsigned, SidAttr *, unsigned,
+                                     void *, unsigned, SidAttr *, uintptr_t *));
+W32(int,       AllocateAndInitializeSid(SidAuth *, uint8_t, unsigned, unsigned, unsigned,
+                                        unsigned, unsigned, unsigned, unsigned, unsigned,
+                                        void **));
+W32(unsigned,  GetNamedSecurityInfoW(uint16_t const *, int, unsigned, void **, void **,
+                                     void **, void **, void **));
+W32(unsigned,  SetEntriesInAclW(unsigned, ExplicitAccess *, void *, void **));
+W32(unsigned,  SetNamedSecurityInfoW(uint16_t *, int, unsigned, void *, void *, void *,
+                                     void *));
+W32(int,       SetTokenInformation(uintptr_t, int, void *, int));
+W32(int,       CreateProcessAsUserW(uintptr_t, uint16_t const *, uint16_t *, void *, void *,
+                                    int, int, void *, void *, StartupInfoW *, ProcessInfo *));
+
+// Grant sid modify on dir, inherited by what is made in it
+static int grantdir(uint16_t *dir, void *sid)
+{
+    void *dacl = 0, *sd = 0, *nacl = 0;
+    if (GetNamedSecurityInfoW(dir, 1, 4, 0, 0, &dacl, 0, &sd)) return 0;  // SE_FILE_OBJECT, DACL
+    ExplicitAccess ea = {0};
+    ea.perms   = 0x1301bf;  // FILE_GENERIC_READ|WRITE|EXECUTE, DELETE
+    ea.mode    = 1;         // GRANT_ACCESS
+    ea.inherit = 3;         // SUB_CONTAINERS_AND_OBJECTS_INHERIT
+    ea.form    = 0;         // TRUSTEE_IS_SID
+    ea.name    = sid;
+    return !SetEntriesInAclW(1, &ea, dacl, &nacl) && !SetNamedSecurityInfoW(dir, 1, 4, 0, 0, nacl, 0);
+}
+
+// tail: the arguments to start ubhost with, under the token
+static unsigned confined(uint16_t const *t)
+{
+    // The child's TMP and TEMP: %TMP%\ubcheck.c
+    static uint16_t dir[300];
+    int n = GetTempPathW(260, dir);
+    static uint16_t const name[] = u"ubcheck.c";
+    for (int i = 0; i < (int)(sizeof(name)/2); i++) dir[n+i] = name[i];
+    CreateDirectoryW(dir, 0);
+
+    uintptr_t self = 0;
+    static uint8_t groups[1<<14];
+    int len = 0;
+    if (!OpenProcessToken(GetCurrentProcess(), 0x8b, &self) ||  // ASSIGN_PRIMARY|DUPLICATE|QUERY|ADJUST_DEFAULT
+            !GetTokenInformation(self, 2, groups, sizeof(groups), &len)) {  // TokenGroups
+        say("ubhost: cannot read the token\n");
+        return 125;
+    }
+    unsigned ngroups = 0;
+    memcpy(&ngroups, groups, 4);
+    SidAttr *g = (SidAttr *)(groups + sizeof(void *));
+    void *logon = 0;
+    for (unsigned i = 0; i < ngroups; i++) {
+        if ((g[i].attrs & 0xc0000000u) == 0xc0000000u) logon = g[i].sid;  // SE_GROUP_LOGON_ID
+    }
+    SidAuth world = {{0, 0, 0, 0, 0, 1}}, nt = {{0, 0, 0, 0, 0, 5}};
+    SidAttr admins = {0}, limit[3] = {{0}};
+    limit[0].sid = logon;
+    if (!logon || !grantdir(dir, logon) ||
+            !AllocateAndInitializeSid(&world, 1, 0, 0, 0, 0, 0, 0, 0, 0, &limit[1].sid) ||
+            !AllocateAndInitializeSid(&nt, 1, 12, 0, 0, 0, 0, 0, 0, 0, &limit[2].sid) ||
+            !AllocateAndInitializeSid(&nt, 2, 32, 544, 0, 0, 0, 0, 0, 0, &admins.sid)) {
+        say("ubhost: cannot grant the directory\n");
+        return 125;
+    }
+    uintptr_t token = 0;
+    if (!CreateRestrictedToken(self, 1|8, 1, &admins, 0, 0, 3, limit, &token)) {
+        say("ubhost: cannot restrict the token\n");  // DISABLE_MAX_PRIVILEGE|WRITE_RESTRICTED
+        return 125;
+    }
+    // What it makes (pipes, events, its own processes) it may write: the
+    // default DACL grants the logon session all, not only read
+    static uint8_t ddacl[1<<12];
+    void *nacl = 0;
+    ExplicitAccess ea = {0};
+    ea.perms = 0x10000000;  // GENERIC_ALL
+    ea.mode  = 1;           // GRANT_ACCESS
+    ea.name  = logon;
+    if (!GetTokenInformation(token, 6, ddacl, sizeof(ddacl), &len) ||  // TokenDefaultDacl
+            SetEntriesInAclW(1, &ea, *(void **)ddacl, &nacl) ||
+            !SetTokenInformation(token, 6, &nacl, sizeof(nacl))) {
+        say("ubhost: cannot set the token's default DACL\n");
+        return 125;
+    }
+
+    // The check's spare drive letter, which the token can't map: on
+    // its $T, %TMP%\ubcheck.t (ubcheckw.c)
+    uint16_t letter[3] = {0};
+    if (t[0]=='-' && t[2]=='c') {
+        static uint16_t tdir[320];
+        static uint16_t const tname[] = u"\\ubcheck.t";
+        int m = 0;
+        for (; dir[m]; m++) tdir[m] = dir[m];
+        for (int i = 0; i < (int)(sizeof(tname)/2); i++) tdir[m+i] = tname[i];
+        CreateDirectoryW(tdir, 0);
+        unsigned used = GetLogicalDrives();
+        for (int i = 25; i>=3 && !letter[0]; i--) {
+            uint16_t try[3] = {(uint16_t)('A'+i), ':', 0};
+            if (!(used>>i & 1) && DefineDosDeviceW(0, try, tdir)) {
+                memcpy(letter, try, sizeof(try));
+            }
+        }
+        if (letter[0]) SetEnvironmentVariableW(u"UBCHECK_DRIVE", letter);
+    }
+    SetEnvironmentVariableW(u"TMP", dir);
+    SetEnvironmentVariableW(u"TEMP", dir);
+    static uint16_t line[32768+64];
+    int k = 0;
+    line[k++] = '"';
+    for (int i = 0; selfpath[i]; i++) line[k++] = selfpath[i];
+    line[k++] = '"';
+    line[k++] = ' ';
+    for (int i = 0; t[i] && k<32768+60; i++) line[k++] = t[i];
+    line[k] = 0;
+    StartupInfoW si = {0};
+    si.cb     = sizeof(si);
+    si.flags  = 0x100;  // STARTF_USESTDHANDLES
+    si.input  = GetStdHandle(-10);
+    si.output = GetStdHandle(-11);
+    si.error  = GetStdHandle(-12);
+    for (int i = 0; i < 3; i++) {
+        uintptr_t h = GetStdHandle(-10 - i);
+        if (h && h!=(uintptr_t)-1) SetHandleInformation(h, 1, 1);
+    }
+    uintptr_t job = CreateJobObjectW(0, 0);
+    JobLimits lim = {0};
+    lim.flags = 0x2000;  // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    if (job) SetInformationJobObject(job, 9, &lim, sizeof(lim));
+    ProcessInfo pi = {0};
+    if (!CreateProcessAsUserW(token, selfpath, line, 0, 0, 1, 4, 0, 0, &si, &pi)) {
+        say("ubhost: cannot start the confined check\n");
+        return 125;
+    }
+    if (job) AssignProcessToJobObject(job, pi.process);
+    ResumeThread(pi.thread);
+    WaitForSingleObject(pi.process, -1);
+    unsigned code = 1;
+    GetExitCodeProcess(pi.process, &code);
+    if (letter[0]) DefineDosDeviceW(2, letter, 0);  // DDD_REMOVE_DEFINITION
+    RemoveDirectoryW(dir);  // emptied by the check
+    return code;
+}
+
 static int startswith(uint16_t const *a, char const *s)
 {
     for (; *s && *a==(uint16_t)*s; a++, s++) {}
@@ -349,8 +512,25 @@ void mainCRTStartup(void)
     static char line[3*32768];
     uint16_t *wl = GetCommandLineW();
     uint16_t *args = arguments(wl);
-    if (argsare(args, "--check")) ExitProcess((unsigned)check(0));
-    if (argsare(args, "--check --quick")) ExitProcess((unsigned)check(1));
+    if (argsare(args, "--check")) ExitProcess((unsigned)check(0, 0));
+    if (argsare(args, "--check --quick")) ExitProcess((unsigned)check(1, 0));
+    if (argsare(args, "--check --confined")) {
+        GetModuleFileNameW(0, selfpath, 32768);
+        ExitProcess(confined(u"--check --confined-in"));
+    }
+    if (argsare(args, "--check --quick --confined")) {
+        GetModuleFileNameW(0, selfpath, 32768);
+        ExitProcess(confined(u"--check --quick --confined-in"));
+    }
+    if (startswith(args, "--confine ")) {
+        // ubhost ARGS under the same token, TMP and TEMP
+        GetModuleFileNameW(0, selfpath, 32768);
+        uint16_t *rest = args + 10;
+        for (; *rest==' '; rest++) {}
+        ExitProcess(confined(rest));
+    }
+    if (argsare(args, "--check --confined-in")) ExitProcess((unsigned)check(0, 1));
+    if (argsare(args, "--check --quick --confined-in")) ExitProcess((unsigned)check(1, 1));
     if (argsare(args, "--fds")) ExitProcess((unsigned)inheritedfds());
     if (startswith(args, "--wrap ")) ExitProcess(wrap(args));
     ptrdiff_t n = 0;

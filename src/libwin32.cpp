@@ -67,6 +67,11 @@ struct Lib {
     Arena      arena;     // the run's own: OsInfo
     c16       *tmpdir;    // from the run's environment, or null
     c16       *tmpdirs[3];// TMP, TEMP, USERPROFILE as set, tmpdir first
+    b32        satried;   // lib_pipesa's, once per handle
+    uz         saadvapi;  // advapi32, for it
+    uz         pipesa[3]; // SECURITY_ATTRIBUTES, or zero
+    uz         pipesd[8]; // its absolute SECURITY_DESCRIPTOR
+    uz         pipedacl[256];  // TOKEN_DEFAULT_DACL and its ACL
     uz         errh;      // the run's stderr, once it has one
     c16       *envblock;  // the host's environment, while copied
     Str        root;      // ub_config.root normalized, with its slash
@@ -232,6 +237,45 @@ static i32 lib_sniff(Os *, Arena, Str)
 static c16 *lib_tmpdir(Os *os)
 {
     return ((Lib *)os)->tmpdir;
+}
+
+// Security attributes for the named pipes a run makes: the process
+// token's default DACL, as other objects it makes get, where a named
+// pipe would otherwise take the pipe system's own, which grants the
+// creator owner, the user. A write-restricted token (Running confined
+// in notes/library.md) never writes by the user's SID, so a host that
+// runs under one sets its default DACL to grant a restricting SID, and
+// then its pipes' further instances can be made. 0 for the system's
+// where the token can't be read.
+static uz lib_pipesa(Os *os)
+{
+    Lib *l = (Lib *)os;
+    if (l->satried) return l->pipesa[0] ? (uz)l->pipesa : 0;
+    l->satried = 1;
+    uz m = LoadLibraryW(u"advapi32.dll");
+    if (!m) return 0;
+    l->saadvapi = m;
+    typedef b32 (__stdcall *OpenToken)(uz, u32, uz *);
+    typedef b32 (__stdcall *GetInfo)(uz, i32, void *, u32, u32 *);
+    typedef b32 (__stdcall *InitSd)(void *, u32);
+    typedef b32 (__stdcall *SetDacl)(void *, b32, void *, b32);
+    OpenToken open = (OpenToken)GetProcAddress(m, "OpenProcessToken");
+    GetInfo   info = (GetInfo)GetProcAddress(m, "GetTokenInformation");
+    InitSd    init = (InitSd)GetProcAddress(m, "InitializeSecurityDescriptor");
+    SetDacl   set  = (SetDacl)GetProcAddress(m, "SetSecurityDescriptorDacl");
+    uz tok = 0;
+    if (!open || !info || !init || !set || !open(GetCurrentProcess(), 8, &tok)) {
+        return 0;  // TOKEN_QUERY
+    }
+    u32 len = 0;
+    b32 ok  = info(tok, 6, l->pipedacl, sizeof(l->pipedacl), &len);  // TokenDefaultDacl
+    CloseHandle(tok);
+    void *dacl = ok ? (void *)l->pipedacl[0] : 0;
+    if (!dacl || !init(l->pipesd, 1) || !set(l->pipesd, 1, dacl, 0)) return 0;
+    l->pipesa[0] = 3*sizeof(uz);  // nLength, as a DWORD at its start
+    l->pipesa[1] = (uz)l->pipesd;
+    l->pipesa[2] = 0;             // not inherited
+    return (uz)l->pipesa;
 }
 
 
@@ -1515,6 +1559,7 @@ static void libfree(Lib *l)
     Os *os = &l->os;
     CloseHandle(os->runjob);  // ends any program left
     if (os->advapi) FreeLibrary(os->advapi);
+    if (l->saadvapi) FreeLibrary(l->saadvapi);
     if (l->conorphans) return;  // its helper may yet signal the run
     CloseHandle(os->wake);
     VirtualFree((byte *)l, 0, MEM_RELEASE);

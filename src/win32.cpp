@@ -387,7 +387,8 @@ W32(b32,    WriteFile(uz, u8 *, i32, i32 *, uz));
 // with its status as os_waitproc gives it).
 // lib_hard is a cancel waiting; lib_tmpdir the temporary directory
 // from the run's environment, null-terminated with a trailing
-// backslash, or null.
+// backslash, or null; lib_pipesa the SECURITY_ATTRIBUTES for named
+// pipes (the token's default DACL), or 0 for the system's.
 struct Os;
 static b32  lib_handle(Os *, uz h, b32 counted);
 static void lib_unhandle(Os *, uz h);
@@ -398,6 +399,7 @@ static void lib_spawnlock(Os *, b32 lock);
 static void lib_spawned(Os *, uz proc, i64 pid, u64 sigign, b32 shared, b32 injob);
 static void lib_reaped(Os *, uz proc, i32 status);
 static c16 *lib_tmpdir(Os *);
+static uz   lib_pipesa(Os *);
 
 // Record a handle just created, else close it: false then.
 [[gnu::always_inline]] static inline b32 regh(Os *os, uz h, b32 counted)
@@ -3418,8 +3420,10 @@ static NamedPipe plt_namedpipe(Os *os, Arena *a, Str name, i32 how)
         wname[n] = 0;
         i32 mode = out ? PIPE_ACCESS_OUTBOUND : PIPE_ACCESS_INBOUND;
         mode |= name.data ? 0 : FILE_FLAG_FIRST_PIPE_INSTANCE;
+        uz sa = 0;
+        if constexpr (LIBMODE) sa = lib_pipesa(os);
         uz h = CreateNamedPipeW(wname, mode, pmode, PIPE_UNLIMITED_INSTANCES,
-                                bufs, bufs, 0, 0);
+                                bufs, bufs, 0, sa);
         i32 code = h==INVALID_HANDLE_VALUE ? GetLastError() : 0;
         if (code==ERROR_INVALID_PARAMETER && pmode) {
             pmode = 0;  // XP: no PIPE_REJECT_REMOTE_CLIENTS
