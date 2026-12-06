@@ -681,7 +681,11 @@ is for (`why`, from 0.10.0).
   os_list, so no state outlives the call. `UB_STARTUP` is or'd in while
   the startup or logout files run (profile, bashrc, BASH_ENV, ENV,
   bash_logout): a background job they start is marked only until they
-  finish.
+  finish. BASH_ENV and ENV are startup files, so the expansion of their
+  value, the file itself and everything it runs carry UB_STARTUP: a
+  host that exempts UB_STARTUP accesses as the user's own exempts
+  whatever an exported BASH_ENV names too, unless it exempts them only
+  for an environment without BASH_ENV or ENV (and with its own HOME).
 - **A refusal** fails the access as its error would, so a script sees
   what bash shows for that error: `f: Permission denied` and status 1
   for a redirection, no match for a glob, false for `test`, `command not
@@ -709,7 +713,8 @@ is for (`why`, from 0.10.0).
   glob. A PATH lookup and `test` keep their meaning (a refused
   candidate is skipped; test is false), completion and `compgen -G`
   stay quiet, and a refusal without a reason still looks like its
-  error.
+  error. So under UB_LOUD, a host that wants a source or CDPATH
+  candidate skipped refuses it without a reason.
 
 **`spawn`** is asked of each program the run starts, after the checks
 that could refuse it anyway and before the platform's spawn, with
