@@ -66,6 +66,7 @@ struct Lib {
     i64        pid;       // $$
     Arena      arena;     // the run's own: OsInfo
     c16       *tmpdir;    // from the run's environment, or null
+    c16       *tmpdirs[3];// TMP, TEMP, USERPROFILE as set, tmpdir first
     uz         errh;      // the run's stderr, once it has one
     c16       *envblock;  // the host's environment, while copied
     Str        root;      // ub_config.root normalized, with its slash
@@ -429,22 +430,42 @@ static Opened libopen(Os *os, Arena scratch, Str path, i32 flags, i32 mode)
     return plt_open(os, scratch, path, flags&~(OF_OWN|W_MASK), mode);
 }
 
+// A here-document's file, in the run's TMP, else TEMP, else USERPROFILE
+// (as GetTempPathW, which is the one candidate when none is set), asked
+// of the host, and in the next where the system refuses the file
+// (E_ACCES, E_PERM, E_ROFS: a restricted token). The host's refusal
+// ends the walk.
 static Opened libtempfile(Os *os, Arena scratch)
 {
-    c16 buf[300];
-    i32 len = tempdirw(os, buf);
-    if (len) {
-        // As the core names directories: forward slashes, none trailing
+    Lib *l = (Lib *)os;
+    Opened r = {};
+    r.h   = BADHANDLE;
+    r.err = E_NOENT;
+    c16 *saved = l->tmpdir;
+    for (i32 i = 0; i < countof(l->tmpdirs); i++) {
+        if (i && !l->tmpdirs[i]) break;
+        l->tmpdir = l->tmpdirs[i];  // tempdirw's, GetTempPathW's if none
+        c16 buf[300];
+        i32 len = tempdirw(os, buf);
+        if (!len) continue;
+        // Asked as the core names directories: forward slashes, none
+        // trailing
         Str dir = fromwide(&scratch, buf, len);
-        for (iz i = 0; i < dir.len; i++) {
-            if (dir.data[i] == '\\') dir.data[i] = '/';
+        for (iz k = 0; k < dir.len; k++) {
+            if (dir.data[k] == '\\') dir.data[k] = '/';
         }
         if (dir.len>3 && dir.data[dir.len-1]=='/') dir.len--;
         i32 flags = UB_READ|UB_WRITE|UB_CREATE|UB_EXCL;
         i32 err   = askwin(os, scratch, UB_TEMPFILE, flags, dir, UB_WHY_HEREDOC);
-        if (err) return {BADHANDLE, err};
+        if (err) {
+            r.err = err;
+            break;
+        }
+        r = plt_tempfile(os, scratch);
+        if (r.err!=E_ACCES && r.err!=E_PERM && r.err!=E_ROFS) break;
     }
-    return plt_tempfile(os, scratch);
+    l->tmpdir = saved;
+    return r;
 }
 
 // A file made for a program to read by name (/dev/fd in msys mode, as
@@ -981,19 +1002,21 @@ static void runmain(Os *os, void *arg)
     xpio(os, info.env, info.nenv);
 
     // The temporary directory as GetTempPathW finds it, but in the
-    // run's environment
-    Str tmp = envget(info.env, info.nenv, "TMP");
-    tmp = tmp.len ? tmp : envget(info.env, info.nenv, "TEMP");
-    tmp = tmp.len ? tmp : envget(info.env, info.nenv, "USERPROFILE");
-    if (tmp.len) {
+    // run's environment, and the later ones a here-document's file may
+    // fall back to (libtempfile)
+    Str tmpvars[] = {"TMP", "TEMP", "USERPROFILE"};
+    for (i32 i = 0, k = 0; i < countof(tmpvars); i++) {
+        Str tmp = envget(info.env, info.nenv, tmpvars[i]);
+        if (!tmp.len) continue;
         Str16 w = towide(a, tmp);
         c16  *d = alloc<c16>(a, w.len+2);
         copybytes(d, w.data, w.len*(iz)sizeof(c16));
         iz n = w.len;
         if (d[n-1]!='\\' && d[n-1]!='/') d[n++] = '\\';
         d[n] = 0;
-        l->tmpdir = d;
+        l->tmpdirs[k++] = d;
     }
+    l->tmpdir = l->tmpdirs[0];
 
     if (cmd->cwd) {
         info.cwd = nativeform(libclone(a, cmd->cwd));
@@ -1306,6 +1329,7 @@ static i32 setup(Lib *l, ub_cmd const *cmd)
     l->why    = 0;
     l->status = 0;
     l->tmpdir = 0;
+    for (i32 i = 0; i < countof(l->tmpdirs); i++) l->tmpdirs[i] = 0;
     l->errh   = 0;
     l->pid    = cmd->pid ? cmd->pid : virtualpid();
     os->fibers    = {};

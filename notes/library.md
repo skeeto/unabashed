@@ -555,7 +555,11 @@ is for (`why`, from 0.10.0).
 - **Asked:** redirections and `$(<f)`, `source`, `test`, `cd`, globs,
   PATH and hash lookups, a script without `#!` as it is read, the
   history file, and a here-document's anonymous file (`UB_TEMPFILE`,
-  with the directory it is made in). A rename is asked as an open of
+  with the directory it is made in: the first of the run's TMPDIR,
+  /tmp, /var/tmp and /usr/tmp that access(2) finds writable, or on
+  Windows the run's TMP, TEMP or USERPROFILE. Where the system then
+  refuses the file, with EACCES, EPERM or EROFS as under a sandbox,
+  the next is asked and tried; the host's refusal ends the walk). A rename is asked as an open of
   its target that replaces it.
 - **Asked though the shell reads them** (from 0.10.0), since the script
   steers them: `BASH_ENV` and `ENV` (CONFIG, with UB_STARTUP, where a
@@ -622,14 +626,17 @@ is for (`why`, from 0.10.0).
   what bash shows for that error: `f: Permission denied` and status 1
   for a redirection, no match for a glob, false for `test`, `command not
   found` for a PATH search, 126 for a script read (127 for
-  `-UB_ENOENT`), "cannot create temp file for here-document" for
+  `-UB_ENOENT`, with or without a reason), "cannot create temp file
+  for here-document" for
   `UB_TEMPFILE`.
 - **A reason** replaces the error's text: its first line, at most 255
   bytes, cut before a character it would split. The run keeps the last
   16 reasons, each with its error, as error codes of their own above
   any the system reports (`E_HOST`, src/libhooks.cpp); `errtext` shows
-  the reason. Without a reason the plain error stands, so `-UB_ENOENT`
-  still looks absent: the msys `.exe` retry and a PATH search move on.
+  the reason. Without a reason the plain error stands. `-UB_ENOENT`
+  looks absent either way: status 127, the msys `.exe` retry, and a
+  script's PATH search move on, and a reason shows only where the
+  error is reported.
 - **Loud refusals** (`UB_LOUD` in ub_config.flags, from 0.10.0): a
   refusal with a reason is reported where the shell would otherwise go
   on as if the file weren't there. A glob in word expansion fails as

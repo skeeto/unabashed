@@ -392,12 +392,40 @@ static Opened libopen(Os *os, Arena scratch, Str path, i32 flags, i32 mode)
     return r;
 }
 
+// A here-document's file, in the first directory tempdir would take
+// (the run's TMPDIR, /tmp, /var/tmp, /usr/tmp), asked of the host, and
+// in the next where the system refuses the file as access(2) did not
+// (EACCES, EPERM, EROFS: a sandbox). The host's refusal ends the walk.
 static Opened libtempfile(Os *os, Arena scratch)
 {
+    Lib *l = (Lib *)os;
     i32 flags = UB_READ|UB_WRITE|UB_CREATE|UB_EXCL;
-    i32 err   = askhost((Lib *)os, scratch, UB_TEMPFILE, flags, tempdir(os), UB_WHY_HEREDOC);
-    if (err) return {BADHANDLE, err};
-    Opened r = plt_tempfile(os, scratch);
+    char *dirs[] = {l->tmpdir, (char *)"/tmp", (char *)"/var/tmp", (char *)"/usr/tmp"};
+    Opened r = {};
+    b32 tried = 0;
+    for (i32 i = 0; i < countof(dirs); i++) {
+        char *d = dirs[i];
+        struct stat st;
+        if (!d || !*d || stat(d, &st) || !S_ISDIR(st.st_mode) || access(d, W_OK|X_OK)) {
+            continue;
+        }
+        tried = 1;
+        Str dir = fromcstr(d);
+        i32 err = askhost(l, scratch, UB_TEMPFILE, flags, dir, UB_WHY_HEREDOC);
+        if (err) return {BADHANDLE, err};
+        // in it, as tempdir takes a usable TMPDIR
+        char *saved = l->tmpdir;
+        l->tmpdir = d;
+        r = plt_tempfile(os, scratch);
+        l->tmpdir = saved;
+        if (r.err!=E_ACCES && r.err!=E_PERM && r.err!=E_ROFS) break;
+    }
+    if (!tried) {
+        // none usable: the working directory, as tempdir
+        i32 err = askhost(l, scratch, UB_TEMPFILE, flags, Str("."), UB_WHY_HEREDOC);
+        if (err) return {BADHANDLE, err};
+        r = plt_tempfile(os, scratch);
+    }
     if (r.h!=BADHANDLE && fdtake((Lib *)os, (i32)r.h)<0) {
         r.h   = BADHANDLE;
         r.err = E_MFILE;

@@ -1368,6 +1368,20 @@ static b32 loudrefusal(Shell *sh, i32 err)
     }
 }
 
+// A refusal the library's host gave a reason for that stands for
+// E_NOENT, so the file counts as absent all the same. Callers write
+// err==E_NOENT || (LIBMODE && hostnoent(err)), or test it under if
+// constexpr (LIBMODE), forms the compiler drops from the executables
+// before they could change a register (a plain helper call doesn't).
+static b32 hostnoent(i32 err)
+{
+    if constexpr (LIBMODE) {
+        return lib_hosterrno(err) == E_NOENT;
+    } else {
+        return 0;
+    }
+}
+
 // glibc's strerror text for the errno values the platforms report.
 static Str errtext(i32 err)
 {

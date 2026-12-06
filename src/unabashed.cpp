@@ -2380,7 +2380,7 @@ static i32 sh_main(Os *os, OsInfo *osinfo)
                 err = !d.err && d.type==FT_DIR ? 0 : err;
             }
             Got  path = getplain(sh, &scratch, "PATH");
-            if (err==E_NOENT && path.set && !haspath(sh, file)) {
+            if ((err==E_NOENT || (LIBMODE && hostnoent(err))) && path.set && !haspath(sh, file)) {
                 // As bash: a script found along PATH, whose found name
                 // the messages then use, though $0 keeps the given one
                 for (Str rest = path.value;;) {
@@ -2429,7 +2429,7 @@ static i32 sh_main(Os *os, OsInfo *osinfo)
                 print(&b, errtext(err));
                 putbyte(&b, '\n');
                 fdwrite(sh, 2, finish(&b));
-                sh->status = err==E_NOENT ? 127 : 126;
+                sh->status = (err==E_NOENT || (LIBMODE && hostnoent(err))) ? 127 : 126;
             } else {
                 runsource(sh, src, file, scratch, 1);
             }

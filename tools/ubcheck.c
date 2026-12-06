@@ -413,7 +413,8 @@ typedef struct Case {
                             // "ubhost --wrap" (2: by a relative path)
     int         baseenv;    // run with only PATH, UBX_KEEP=k, UBX_CHG=c,
                             // UBX_GONE=g, UBX_UNX=u, BASH_ENV=$T/benv
-    char const *envx;       // and this entry too, or null
+    char const *envx;       // and this entry too, or null ("$T" at its
+                            // end expanded)
     int         linger;     // ub_config.linger
     int         pty;        // std[0] a fresh pty's slave, and --norc
     int         flags;      // ub_config.flags
@@ -590,13 +591,19 @@ static int runcase(Case const *c, char *out, size_t outlen, double *secs)
     cmd.std[1] = fd;
     cmd.std[2] = fd;
     cmd.pid    = c->pid ? c->pid : c->hooks & H_TRACE ? TRACEPID : 0;
-    static char envpath[4200], envbash[300];
+    static char envpath[4200], envbash[300], envx[600];
     static char const *baseenv[8];
     if (c->baseenv) {
         snprintf(envpath, sizeof(envpath), "PATH=%s", getenv("PATH") ? getenv("PATH") : "");
         snprintf(envbash, sizeof(envbash), "BASH_ENV=%s/benv", tdir);
+        char const *x = c->envx;
+        char const *t = x ? strstr(x, "$T") : 0;
+        if (t) {
+            snprintf(envx, sizeof(envx), "%.*s%s%s", (int)(t-x), x, tdir, t+2);
+            x = envx;
+        }
         char const *v[] = {envpath, "UBX_KEEP=k", "UBX_CHG=c", "UBX_GONE=g", "UBX_UNX=u",
-                           envbash, c->envx, 0};
+                           envbash, x, 0};
         memcpy(baseenv, v, sizeof(v));
         cmd.env = baseenv;
     }
@@ -2549,6 +2556,15 @@ static int check(char *argv0, int quick)
          .hooks = H_ACCESS, .deny = "CDPATH STAT - $T/x/d\n", .reason = "held"},
         {"deny: redirection", "echo a > $T/w; echo s=$?", 0, "w: no way\ns=1",
          .hooks = H_ACCESS, .deny = "OPEN wct $T/w", .reason = "no way"},
+        // -UB_ENOENT with a reason is still a missing file: 127, as bash
+        {"deny: ENOENT with a reason, script", "$T/ns; echo s=$?", 0, "ns: gone\ns=127",
+         .hooks = H_ACCESS, .deny = "SCRIPT OPEN r $T/ns", .denyret = -UB_ENOENT,
+         .reason = "gone"},
+        // A TMPDIR the run can't write: the next directory
+        {"here-document: TMPDIR unwritable", "mkdir -m 500 $TMPDIR; x=$(printf %070000d 0);"
+         " cat <<E | wc -c\n$x\nE\nrmdir $TMPDIR", 0, "70001", .hooks = H_ACCESS,
+         .baseenv = 1, .envx = "TMPDIR=$T/ro", .log = "HEREDOC TEMPFILE rwcx ",
+         .nolog = "/ro\n"},
         {"deny: unknown value", "echo a > $T/w", 1, "w: Permission denied",
          .hooks = H_ACCESS, .deny = "OPEN wct $T/w", .denyret = 77},
         {"deny: ENOENT", "echo a > $T/w", 1, "w: No such file or directory",

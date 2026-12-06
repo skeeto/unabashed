@@ -2170,7 +2170,7 @@ static Stat pathstat(Shell *sh, Arena a, Str path, b32 follow)
     case PK_FILE: {
         Str native = r.native;
         s = os_stat(sh->os, a, native, follow);
-        if (s.err==E_NOENT && sh->pathmode==PM_MSYS && !hasext(native, ".exe")) {
+        if ((s.err==E_NOENT || (LIBMODE && hostnoent(s.err))) && sh->pathmode==PM_MSYS && !hasext(native, ".exe")) {
             Str  exe = concat(&a, native, ".exe");
             Stat x   = os_stat(sh->os, a, exe, follow);
             if (!x.err && x.type==FT_FILE) {
@@ -3199,6 +3199,9 @@ static i32 runexternal(Shell *sh, Arena a, Str *argv, iz argc, Slice<Str> env,
         if (err) {
             // that subshell cannot open it, and says so with no line
             syserror(sh, a, concat3(&a, path, Str(": "), errtext(err)));
+            if constexpr (LIBMODE) {
+                if (hostnoent(err)) return 127;
+            }
             return err==E_NOENT ? 127 : 126;
         }
         Shell *saved = alloc<Shell>(&a);  // large: not on the stack

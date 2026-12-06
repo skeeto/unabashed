@@ -567,7 +567,7 @@ static Located locate(Shell *sh, Arena *a, Str path)
     }
     l.native = r.native;
     l.st     = os_stat(sh->os, *a, l.native, 1|W_COMMAND);
-    if (l.st.err==E_NOENT && sh->pathmode==PM_MSYS && !hasext(l.native, ".exe")) {
+    if ((l.st.err==E_NOENT || (LIBMODE && hostnoent(l.st.err))) && sh->pathmode==PM_MSYS && !hasext(l.native, ".exe")) {
         Str  exe = concat(a, l.native, ".exe");
         Stat x   = os_stat(sh->os, *a, exe, 1|W_COMMAND);
         if (!x.err && x.type==FT_FILE) {
@@ -852,7 +852,7 @@ static Target wintarget(Shell *sh, Arena *a, Str path, Str *argv, iz argc, Slice
     Str file = path;
     for (i32 depth = 0;; depth++) {
         Located l = locate(sh, a, file);
-        if (l.err==E_NOENT && !depth && unixpath(sh, file)) {
+        if ((l.err==E_NOENT || (LIBMODE && hostnoent(l.err))) && !depth && unixpath(sh, file)) {
             // busybox-w32: a missing /bin/X, /usr/bin/X, /sbin/X or
             // /usr/sbin/X is X by name (configure's SHELL=/bin/sh)
             // (the library with no self: the name is looked up)

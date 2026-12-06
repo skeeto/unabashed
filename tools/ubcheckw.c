@@ -1592,6 +1592,11 @@ static int check(int quick)
          .flags = UB_LOUD},
         {"deny: redirection", "echo a > $T/w; echo s=$?", 0, "w: no way\ns=1",
          .hooks = H_ACCESS, .deny = "OPEN wct $T/w", .reason = "no way"},
+        // -UB_ENOENT with a reason is still a missing file: msys mode
+        // tries the .exe
+        {"deny: ENOENT with a reason, .exe", "cp C:/Windows/System32/whoami.exe $T/x.exe; $T/x >/dev/null;"
+         " echo s=$?; rm $T/x.exe", 0, "s=0", .notout = "gone", .hooks = H_ACCESS,
+         .deny = "STAT - $T/x\n", .denyret = -UB_ENOENT, .reason = "gone"},
         {"deny: ENOENT", "echo a > $T/w", 1, "w: No such file or directory",
          .hooks = H_ACCESS, .deny = "OPEN wct $T/w", .denyret = -UB_ENOENT},
         {"deny: cd", "cd $T/d; echo s=$?", 0, "d: no\ns=1", .hooks = H_ACCESS,
