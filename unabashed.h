@@ -85,7 +85,7 @@ enum {                          // ub_access.why & 0xff
     UB_WHY_REDIRECT,            // < > >> <> &>, exec N<, $(<f), the
                                 // noclobber check, a process
                                 // substitution's file (Windows)
-    UB_WHY_SOURCE,              // source and ., BASH_ENV, ENV
+    UB_WHY_SOURCE,              // source and .
     UB_WHY_SCRIPT,              // a script the shell reads: bash FILE,
                                 // a program without #!
     UB_WHY_COMMAND,             // finding a program: PATH, hash, type,
@@ -101,7 +101,8 @@ enum {                          // ub_access.why & 0xff
     UB_WHY_HEREDOC,             // a here-document's file
     UB_WHY_BUILTIN,             // bind -f, cygpath -f
     UB_WHY_CONFIG,              // a file a variable names for the shell
-                                // (INPUTRC, HOSTFILE, TZ), or $include
+                                // (BASH_ENV, ENV, INPUTRC, HOSTFILE, TZ),
+                                // or $include
 };
 enum { UB_STARTUP = 0x100 };    // ub_access.why: made while the startup
                                 // or logout files run

@@ -558,13 +558,14 @@ is for (`why`, from 0.10.0).
   with the directory it is made in). A rename is asked as an open of
   its target that replaces it.
 - **Asked though the shell reads them** (from 0.10.0), since the script
-  steers them: `BASH_ENV` and `ENV` (SOURCE, with UB_STARTUP), the
-  file `$INPUTRC` names, `HOSTFILE` (or `hostname_completion_file`),
-  a zoneinfo file `TZ` names (CONFIG), any `$include` in those, in
+  steers them: `BASH_ENV` and `ENV` (CONFIG, with UB_STARTUP, where a
+  `source` inside a startup file is SOURCE with UB_STARTUP), the file
+  `$INPUTRC` names, `HOSTFILE` (or `hostname_completion_file`), a
+  zoneinfo file `TZ` names (CONFIG), any `$include` in those, in
   `bind -f`'s file or in a `bind` argument (CONFIG, or BUILTIN from
   `bind`, whose `-f` asks for its file twice: once to report, once to
-  read), the `#!` line read to
-  report a bad interpreter (COMMAND), and the file fc's editor leaves
+  read), the `#!` line read to report a bad interpreter (COMMAND), and
+  the file fc's editor leaves
   (HISTORY). A refused `BASH_ENV` prints its reason and startup goes
   on; a refused `TZ` file falls back to the TZ string; the others read
   as missing files.
@@ -583,7 +584,8 @@ is for (`why`, from 0.10.0).
   joined, not resolved: `.`, `..` and links remain, so `source ./s`
   shows `$PWD/./s`. A policy that cares resolves them itself.
   On Windows they are native, with forward slashes, devices as
-  `//./NUL`; virtual paths (/proc, /dev/clipboard) are never asked;
+  `//./NUL`; a `//./` or `//?/` prefix before a drive is dropped, so
+  `<//./C:/x/f` is asked as `C:/x/f`; virtual paths (/proc, /dev/clipboard) are never asked;
   nothing reads a link; and the file msys mode makes for a program to
   read a procsub by name is asked as `UB_TEMPFILE`, in its directory.
 - **What for:** `why & 0xff` names the purpose, so that a host can

@@ -2224,7 +2224,7 @@ static int check(char *argv0, int quick)
         {"sh1", "#!/bin/sh\necho sh1\n"}, {"bi", "#!/nonexistent/interp\n"},
         // the startup file of baseenv's cases
         {"benv", "export UBX_PROF=p; UBX_CHG=prof; [ -z \"$UBX_QUIT\" ] || exit 7\n"
-                 "test -e /\n"},
+                 "test -e /\n[ -z \"$UBX_SRC\" ] || . \"${BASH_ENV%/*}/s\"\n"},
     };
     for (int i = 0; i < (int)(sizeof(tfiles)/sizeof(*tfiles)); i++) {
         snprintf(tpath, sizeof(tpath), "%s/%s", tdir, tfiles[i][0]);
@@ -2458,9 +2458,11 @@ static int check(char *argv0, int quick)
          .hooks = H_ACCESS, .nolog = "localtime"},
         // Files the script steers, asked though the shell reads them
         {"steered: BASH_ENV", ":", 0, .hooks = H_ACCESS, .baseenv = 1,
-         .log = "SOURCE+S OPEN r $T/benv\n"},
+         .log = "CONFIG+S OPEN r $T/benv\n"},
+        {"steered: source in BASH_ENV", ":", 0, "sourced", .hooks = H_ACCESS, .baseenv = 1,
+         .envx = "UBX_SRC=1", .log = "SOURCE+S OPEN r $T/s\n", .log2 = "CONFIG+S OPEN r $T/benv\n"},
         {"steered: BASH_ENV refused", "echo ${UBX_PROF-unset}", 0, "benv: no env\nunset",
-         .hooks = H_ACCESS, .baseenv = 1, .deny = "SOURCE+S OPEN r $T/benv",
+         .hooks = H_ACCESS, .baseenv = 1, .deny = "CONFIG+S OPEN r $T/benv",
          .reason = "no env"},
         {"steered: bind -f's $include", "printf '$include %s\\n' $T/f >$T/rc;"
          " bind -f $T/rc 2>/dev/null; rm $T/rc", 0, .hooks = H_ACCESS,
