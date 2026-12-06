@@ -425,6 +425,15 @@ static Stat libstat(Os *os, Arena scratch, Str path, b32 follow)
     return plt_stat(os, scratch, path, follow);
 }
 
+// test -r, -w, -x: asked as a stat with what the test asks
+static i32 libaccess(Os *os, Arena scratch, Str path, i32 mode)
+{
+    i32 flags = (mode&4 ? UB_READ : 0) | (mode&2 ? UB_WRITE : 0) |
+                (mode&1 ? UB_EXEC : 0);
+    if (askhost((Lib *)os, scratch, UB_STAT, flags, path)) return 0;
+    return plt_access(os, scratch, path, mode);
+}
+
 static Str libreadlink(Os *os, Arena *a, Str path)
 {
     if (askhost((Lib *)os, *a, UB_READLINK, UB_NOFOLLOW, path)) return {};
@@ -1361,6 +1370,7 @@ static constexpr OsVtable libtable(OsVtable t)
     t.rename     = librename;
     t.stat       = libstat;
     t.readlink   = libreadlink;
+    t.access     = libaccess;
     t.list       = liblist;
     t.close      = libclose;
     t.dup        = libdup;

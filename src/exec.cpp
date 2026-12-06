@@ -4685,36 +4685,48 @@ struct TestCtx {
     b32    cond;  // [[ ]]: -v subscripts were already expanded, quoted
 };
 
+// As bash, /dev/fd/N and /dev/std* name the shell's own descriptors
+// (the Windows modes resolve them with the other virtual files): the
+// descriptor a path names, or -1.
+static i64 envfd(Shell *sh, Str path)
+{
+    if (sh->pathmode != PM_POSIX) return -1;
+    if (path == "/dev/stdin")  return 0;
+    if (path == "/dev/stdout") return 1;
+    if (path == "/dev/stderr") return 2;
+    if (startswith(path, "/dev/fd/")) {
+        TestNum n = testparseint(cuthead(path, 8));
+        return n.ok && n.value>=0 ? n.value : (i64)FDMAX;
+    }
+    return -1;
+}
+
 static Stat envstat(void *ctx, Str path, b32 follow)
 {
     TestCtx *t  = (TestCtx *)ctx;
     Shell   *sh = t->sh;
-    Arena    a  = *t->a;
-
-    // As bash, /dev/fd/N and /dev/std* name the shell's own descriptors
-    // (the Windows modes resolve them with the other virtual files)
-    b32 posix = sh->pathmode == PM_POSIX;
-    i64 fd    = -1;
-    if (posix && path=="/dev/stdin") {
-        fd = 0;
-    } else if (posix && path=="/dev/stdout") {
-        fd = 1;
-    } else if (posix && path=="/dev/stderr") {
-        fd = 2;
-    } else if (posix && startswith(path, "/dev/fd/")) {
-        TestNum n = testparseint(cuthead(path, 8));
-        fd = n.ok && n.value>=0 ? n.value : (i64)FDMAX;
-    }
+    i64      fd = envfd(sh, path);
     if (fd >= 0) return fdstat(sh, fd);
-    return pathstat(sh, a, path, follow);
+    return pathstat(sh, *t->a, path, follow);
 }
 
+// As bash's sh_eaccess: the platform's answer, else (a descriptor, the
+// Windows modes, a platform without one) the mode bits of a stat
 static b32 envaccess(void *ctx, Str path, i32 mode)
 {
-    Stat s = envstat(ctx, path, 1);
+    TestCtx *t     = (TestCtx *)ctx;
+    Shell   *sh    = t->sh;
+    i32      asked = 0;
+    if (mode && !sh->win32 && envfd(sh, path)<0) {
+        Arena a    = *t->a;
+        Str   full = absolute(sh, &a, path);
+        i32   r    = os_access(sh->os, a, full, mode);
+        if (r >= 0) return r;
+        asked = ST_OWN;  // the library asked its hook already
+    }
+    Stat s = envstat(ctx, path, 1|asked);
     if (s.err) return 0;
     if (!mode) return 1;
-    Shell *sh = ((TestCtx *)ctx)->sh;
     i32 bits = s.uid==sh->euid ? s.mode>>6 : s.gid==sh->egid ? s.mode>>3 : s.mode;
     if ((mode & 1) && s.type==FT_DIR) return (bits & 1) != 0;
     return (bits & mode) == mode;

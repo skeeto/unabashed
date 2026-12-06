@@ -4463,6 +4463,12 @@ static i32 os_utime(Os *os, Arena scratch, Str path, i64 mtime)
     return 0;
 }
 
+// Left to the mode bits of vos_stat
+static i32 vos_access(Os *, Arena, Str, i32)
+{
+    return -1;
+}
+
 static Str vos_readlink(Os *os, Arena *a, Str path)
 {
     Vos      *v = osvos(os);
@@ -4533,6 +4539,7 @@ static OsVtable const vosvtable = {
     .username   = vos_username,
     .ready      = vos_ready,
     .monotime   = vos_monotime,
+    .access     = vos_access,
 };
 
 static OsIds os_ids(Os *)

@@ -53,7 +53,7 @@ typedef struct {                // how a run ended, for ub_config.exit
 
 typedef struct {                // a file the script names, for ub_config.access
     int         op;             // UB_OPEN ... UB_TEMPFILE
-    int         flags;          // UB_READ ... UB_NOFOLLOW
+    int         flags;          // UB_READ ... UB_EXEC
     char const *path;           // absolute, as the system is given it: POSIX
                                 // joined, not resolved (., .. and links
                                 // remain); Windows native, forward slashes,
@@ -63,7 +63,8 @@ typedef struct {                // a file the script names, for ub_config.access
 enum {                          // ub_access.op
     UB_OPEN = 1,                // open, flags as asked; also a rename's
                                 // target (UB_WRITE|UB_CREATE|UB_TRUNC)
-    UB_STAT,                    // examine; UB_NOFOLLOW: not its last link
+    UB_STAT,                    // examine; UB_NOFOLLOW: not its last link;
+                                // UB_READ, UB_WRITE, UB_EXEC: test -r -w -x
     UB_READLINK,                // read a link (UB_NOFOLLOW)
     UB_LIST,                    // list a directory (UB_READ)
     UB_TEMPFILE,                // make an anonymous file, as for a
@@ -73,6 +74,8 @@ enum {                          // ub_access.op
 enum {                          // ub_access.flags
     UB_READ = 1<<0, UB_WRITE = 1<<1, UB_CREATE = 1<<2, UB_TRUNC = 1<<3,
     UB_APPEND = 1<<4, UB_EXCL = 1<<5, UB_NOFOLLOW = 1<<6,
+    UB_EXEC = 1<<7,             // with UB_STAT, as test -x asks (UB_READ
+                                // for -r, UB_WRITE for -w; from 0.10.0)
 };
 
 typedef struct {                // a program about to start, for ub_config.spawn

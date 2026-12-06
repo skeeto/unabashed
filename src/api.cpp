@@ -417,6 +417,10 @@ static Stat    os_stat(Os *, Arena scratch, Str path, b32 follow);
 // A symbolic link's target, as written in the link: null data when path
 // is no link, or where links cannot be read.
 static Str     os_readlink(Os *, Arena *, Str path);
+// Whether the shell may access path as mode asks (4 read, 2 write, 1
+// execute or search, or'd), as faccessat(2) with AT_EACCESS answers:
+// 1 or 0, or -1 where the platform leaves it to the mode bits of a stat.
+static i32     os_access(Os *, Arena scratch, Str path, i32 mode);
 static Stat    os_fstat(Os *, Handle);
 // A terminal, as isatty(3): a console on Windows (not a mintty pipe)
 static b32     os_isatty(Os *, Handle);
@@ -664,7 +668,8 @@ static void    lib_traceend(Os *, Arena, void *key, i32 status, b32 retracted);
 // 8: os_username
 // 9: os_ready
 // 10: os_monotime
-enum : i32 { OSVTABLE_VERSION = 10 };
+// 11: os_access
+enum : i32 { OSVTABLE_VERSION = 11 };
 
 struct OsVtable {
     i32 version;  // the OSVTABLE_VERSION it implements
@@ -726,6 +731,7 @@ struct OsVtable {
     decltype(os_username)   *username;
     decltype(os_ready)      *ready;
     decltype(os_monotime)   *monotime;
+    decltype(os_access)     *access;
 };
 // Entry point, called by the platform after it fills in OsInfo. Given a
 // table of another OSVTABLE_VERSION, it writes a message to std[2]

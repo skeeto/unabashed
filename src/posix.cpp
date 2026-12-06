@@ -820,6 +820,13 @@ static Stat plt_stat(Os *os, Arena scratch, Str path, b32 follow)
     return tostat(&s);
 }
 
+static i32 plt_access(Os *os, Arena scratch, Str path, i32 mode)
+{
+    flushw(os);
+    char *p = cpath(&scratch, path);
+    return !faccessat(AT_FDCWD, p, mode, AT_EACCESS);
+}
+
 static Stat plt_fstat(Os *os, Handle h)
 {
     flushw(os);
@@ -2387,6 +2394,7 @@ static constexpr OsVtable pltvtable = {
     .username   = plt_username,
     .ready      = plt_ready,
     .monotime   = plt_monotime,
+    .access     = plt_access,
 };
 
 

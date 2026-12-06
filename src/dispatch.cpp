@@ -106,6 +106,11 @@ static Str os_readlink(Os *os, Arena *a, Str path)
     return osvtable(os)->readlink(os, a, path);
 }
 
+static i32 os_access(Os *os, Arena scratch, Str path, i32 mode)
+{
+    return osvtable(os)->access(os, scratch, path, mode);
+}
+
 static Stat os_fstat(Os *os, Handle h)
 {
     return osvtable(os)->fstat(os, h);

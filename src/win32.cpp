@@ -3501,6 +3501,12 @@ static Stat handlestat(uz h)
     return r;
 }
 
+// Left to the mode bits plt_stat makes up
+static i32 plt_access(Os *, Arena, Str, i32)
+{
+    return -1;
+}
+
 // Reparse points are not read: callers treat a link as a plain file.
 static Str plt_readlink(Os *os, Arena *, Str)
 {
@@ -5194,5 +5200,6 @@ static constexpr OsVtable pltvtable = {
     .username   = plt_username,
     .ready      = plt_ready,
     .monotime   = plt_monotime,
+    .access     = plt_access,
 };
 
