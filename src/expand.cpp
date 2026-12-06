@@ -3547,7 +3547,15 @@ static Slice<Str> expandwords(Shell *sh, Arena *a, Word *words, i32 flags)
                 XField f = x->nullmark ? stripnulls(a, split2[k]) : split2[k];
                 Str pat = wglob && !(wflags & W_NOGLOB) ? globpattern(a, f, extglob) : Str{};
                 if (pat.data) {
+                    if constexpr (LIBMODE) lib_globrefused(sh->os);
                     Slice<Str> m = glob(sh, a, pat);
+                    if constexpr (LIBMODE) {
+                        // UB_LOUD: a refusal with a reason fails the glob
+                        if (i32 e = lib_globrefused(sh->os)) {
+                            Str msg = concat3(a, fieldstr(f), ": ", errtext(e));
+                            reportederror(sh, *a, msg);
+                        }
+                    }
                     if (m.len) {
                         for (iz j = 0; j < m.len; j++) out = push(a, out, m[j]);
                         continue;

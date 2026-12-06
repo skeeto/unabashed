@@ -1356,6 +1356,18 @@ static Str concat3(Arena *a, Str x, Str y, Str z)
     return finish(&b);
 }
 
+// A refusal the library's host gave a reason for, which UB_LOUD reports
+// where the shell would go on as if the file weren't there.
+// Library only: callers test it under if constexpr (LIBMODE).
+static b32 loudrefusal(Shell *sh, i32 err)
+{
+    if constexpr (LIBMODE) {
+        return err>=E_HOST && err<E_HOST+NHOSTERR && lib_loud(sh->os);
+    } else {
+        return 0;
+    }
+}
+
 // glibc's strerror text for the errno values the platforms report.
 static Str errtext(i32 err)
 {

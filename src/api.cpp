@@ -612,6 +612,10 @@ static void    os_racy(Os *);
 // run as shell code, E_ACCES for one it cannot start; 0 to just try.
 // lib_startup marks the time the startup or logout files run (on 1,
 // then 0), for the access hook.
+// lib_loud says whether a refusal the host gave a reason for (E_HOST)
+// is reported where the shell would go on without the file (UB_LOUD).
+// lib_globrefused takes the last such refusal of a glob's access
+// (W_GLOB) since its last call, or 0; always 0 unless loud.
 // lib_exitwanted says whether the host wants lib_exit's call, the run's
 // state as it ends (status as sh_main returns it; pwd and cwd empty for
 // none; env unknown when !envok). lib_exitbase records the exports the
@@ -625,6 +629,8 @@ static void    lib_stopwait(Os *, i32 delta);
 static u64     lib_ttybits(Os *);
 static i32     lib_sniff(Os *, Arena scratch, Str path);
 static void    lib_startup(Os *, b32 on);
+static b32     lib_loud(Os *);
+static i32     lib_globrefused(Os *);
 static b32     lib_exitwanted(Os *);
 static void    lib_exitbase(Os *, Arena *, Slice<Str> env, b32 ok);
 static void    lib_exit(Os *, Arena, i32 status, Str pwd, Str cwd, Slice<Str> env, b32 envok);

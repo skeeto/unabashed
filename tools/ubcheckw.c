@@ -1574,6 +1574,18 @@ static int check(int quick)
          .log = "BUILTIN OPEN r $T/f\n"},
         {"steered: HOSTFILE", "HOSTFILE=$T/f; compgen -A hostname", 0, "data",
          .hooks = H_ACCESS, .log = "CONFIG OPEN r $T/f\n"},
+        // UB_LOUD: a refusal with a reason stops what would go on without
+        // the file (a glob as failglob, ending a -c script)
+        {"loud: glob", "cd $T; echo d/*; echo s=$?", 1, "d/*: held\n", .notout = "s=",
+         .hooks = H_ACCESS, .deny = "GLOB LIST r $T/d", .reason = "held", .flags = UB_LOUD},
+        {"loud: glob, not loud", "cd $T; echo d/*; echo s=$?", 0, "d/*\ns=0",
+         .notout = "held", .hooks = H_ACCESS, .deny = "GLOB LIST r $T/d", .reason = "held"},
+        {"loud: source's PATH", "cd /; PATH=$T/d:$T; source s; echo s=$?", 0,
+         "d/s: held\ns=1", .notout = "sourced", .hooks = H_ACCESS,
+         .deny = "SOURCE STAT - $T/d/s\n", .reason = "held", .flags = UB_LOUD},
+        {"loud: CDPATH", "CDPATH=$T/x:$T; cd d; echo s=$?", 0, "d: held\ns=1",
+         .hooks = H_ACCESS, .deny = "CDPATH STAT - $T/x/d\n", .reason = "held",
+         .flags = UB_LOUD},
         {"deny: redirection", "echo a > $T/w; echo s=$?", 0, "w: no way\ns=1",
          .hooks = H_ACCESS, .deny = "OPEN wct $T/w", .reason = "no way"},
         {"deny: ENOENT", "echo a > $T/w", 1, "w: No such file or directory",

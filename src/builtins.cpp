@@ -663,6 +663,12 @@ static i32 b_source(Shell *sh, Str *args, iz nargs, Arena scratch)
                 found = 1;
                 break;
             }
+            if constexpr (LIBMODE) {
+                if (loudrefusal(sh, st.err)) {
+                    builtinerror(sh, scratch, name, concat3(&scratch, cand, ": ", errtext(st.err)));
+                    return 1;
+                }
+            }
             if (!c.ok) break;
             rest = c.tail;
         }
@@ -2771,6 +2777,12 @@ static i32 cdtry(Shell *sh, Arena scratch, Str dir, b32 physical,
                     target = abs;
                     printdir = viacdpath = 1;
                     break;
+                }
+                if constexpr (LIBMODE) {
+                    if (loudrefusal(sh, st.err)) {
+                        *err = st.err;  // reported as the directory's
+                        return -1;
+                    }
                 }
                 i32 r = -1;
                 if (again && !isabsolute(sh, cand) &&

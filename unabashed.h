@@ -170,7 +170,7 @@ typedef struct {
                           // 256 MiB on 32-bit; negative: no limit
     int         fds;      // descriptors per run; 0: min(256, RLIMIT_NOFILE/4),
                           // 256 on Windows
-    int         flags;    // UB_SHARECONSOLE, UB_SYSROOT, UB_TERMINAL
+    int         flags;    // UB_SHARECONSOLE, UB_SYSROOT, UB_TERMINAL, UB_LOUD
     // Optional: as the run ends, after its EXIT trap, with the state to
     // start the next run from. Not called if it was aborted (ub_run
     // returning a negated error), as by a cancel or out of memory.
@@ -285,6 +285,12 @@ enum { UB_SHARECONSOLE = 1, UB_SYSROOT = 2 };
 // cancel, else the run's own change undone (a program's, as stty's,
 // stays).
 enum { UB_TERMINAL = 4 };
+// ub_config.flags: an access refusal with a reason is reported, with
+// it, where the shell would otherwise go on as if the file weren't
+// there: a glob fails as under failglob, source's PATH search and
+// cd's CDPATH search stop. A refusal without a reason still looks
+// like its error. (From 0.10.0.)
+enum { UB_LOUD = 8 };
 enum {                          // errors, negated; Linux numbering everywhere
     UB_EPERM = 1, UB_ENOENT = 2, UB_EBADF = 9, UB_ECHILD = 10,
     UB_ENOMEM = 12, UB_EACCES = 13, UB_EBUSY = 16, UB_EEXIST = 17,

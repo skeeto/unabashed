@@ -628,6 +628,19 @@ is for (`why`, from 0.10.0).
   any the system reports (`E_HOST`, src/libhooks.cpp); `errtext` shows
   the reason. Without a reason the plain error stands, so `-UB_ENOENT`
   still looks absent: the msys `.exe` retry and a PATH search move on.
+- **Loud refusals** (`UB_LOUD` in ub_config.flags, from 0.10.0): a
+  refusal with a reason is reported where the shell would otherwise go
+  on as if the file weren't there. A glob in word expansion fails as
+  under failglob, with or without nullglob: `PATTERN: REASON`, status 1,
+  the command discarded (a non-interactive shell ends, as bash's does).
+  source's PATH search stops at the refused candidate (`source:
+  PATH: REASON`, status 1), and cd's CDPATH search likewise (`cd: DIR:
+  REASON`). The library records a glob's latest such refusal as the
+  hook gives it (lib_globrefused), and expansion takes it after each
+  glob. A PATH lookup and `test` keep their meaning (a refused
+  candidate is skipped; test is false), completion and `compgen -G`
+  stay quiet, and a refusal without a reason still looks like its
+  error.
 
 **`spawn`** is asked of each program the run starts, after the checks
 that could refuse it anyway and before the platform's spawn, with
@@ -870,7 +883,9 @@ The cases cover:
   made for the cases ($T). The access log's lines read `WHY OP flags
   path` ("+S" after WHY for the startup files), and a case per purpose
   checks its mark, among them a host holding `cd` from a directory on
-  PATH, whose program still runs;
+  PATH, whose program still runs. The "steered:" cases ask for each
+  file the script steers the shell to read, and the "loud:" cases
+  check UB_LOUD's reports, with and without a reason or the flag;
 - leftovers and shutdown;
 - children's signal state;
 - concurrency (8 threads, 4 on 32-bit Windows);

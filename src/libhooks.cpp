@@ -43,6 +43,7 @@ struct LibHooks {
     i64       lasttrace;  // the last id given
     char const **envbase; // the exports the exit hook's delta is against
     b32       startup;    // the startup or logout files run (lib_startup)
+    i32       globerr;    // lib_globrefused's
 };
 
 static void hooksetup(Lib *l)
@@ -230,6 +231,19 @@ static void lib_startup(Os *os, b32 on)
     ((Lib *)os)->hooks->startup = on;
 }
 
+static b32 lib_loud(Os *os)
+{
+    return !!(((Lib *)os)->cfg.flags & UB_LOUD);
+}
+
+static i32 lib_globrefused(Os *os)
+{
+    LibHooks *h = ((Lib *)os)->hooks;
+    i32 err = h->globerr;
+    h->globerr = 0;
+    return err;
+}
+
 static i32 askhost(Lib *l, Arena scratch, i32 op, i32 flags, Str path, i32 why)
 {
     if (!l->cfg.access) return 0;
@@ -240,7 +254,12 @@ static i32 askhost(Lib *l, Arena scratch, i32 op, i32 flags, Str path, i32 why)
     q.why   = why | (l->hooks->startup ? UB_STARTUP : 0);
     char const *reason = 0;
     i32 r = l->cfg.access(l->cfg.user, &q, &reason);
-    return r ? hosterr(l, hookerr(r), reason, 0) : 0;
+    if (!r) return 0;
+    i32 err = hosterr(l, hookerr(r), reason, 0);
+    if (err>=E_HOST && why==UB_WHY_GLOB && (l->cfg.flags & UB_LOUD)) {
+        l->hooks->globerr = err;  // the latest, whose reason the ring holds
+    }
+    return err;
 }
 
 
