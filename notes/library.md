@@ -557,12 +557,28 @@ is for (`why`, from 0.10.0).
   history file, and a here-document's anonymous file (`UB_TEMPFILE`,
   with the directory it is made in). A rename is asked as an open of
   its target that replaces it.
-- **Not asked:** what the shell opens or examines on its own, marked
-  `OF_OWN` or `ST_OWN` where it calls the platform: a program's first
-  bytes (the `#!` sniff), `/dev/null`, the password, services and hosts
-  files, zoneinfo, the inputrc, `BASH_ENV`, the checks that its
-  directory still leads there. A site never marked is merely shown to
-  the host, the safe direction for a mistake.
+- **Asked though the shell reads them** (from 0.10.0), since the script
+  steers them: `BASH_ENV` and `ENV` (SOURCE, with UB_STARTUP), the
+  file `$INPUTRC` names, `HOSTFILE` (or `hostname_completion_file`),
+  a zoneinfo file `TZ` names (CONFIG), any `$include` in those, in
+  `bind -f`'s file or in a `bind` argument (CONFIG, or BUILTIN from
+  `bind`, whose `-f` asks for its file twice: once to report, once to
+  read), the `#!` line read to
+  report a bad interpreter (COMMAND), and the file fc's editor leaves
+  (HISTORY). A refused `BASH_ENV` prints its reason and startup goes
+  on; a refused `TZ` file falls back to the TZ string; the others read
+  as missing files.
+- **Not asked:** what the shell opens or examines on its own, at fixed
+  places, marked `OF_OWN` or `ST_OWN` where it calls the platform: a
+  program's first bytes (the `#!` sniff, and the NUL check of a script
+  without `#!`, whose text is then read asked), `/dev/null`, the
+  password, group, services and hosts files, `/etc/localtime`, the
+  profile and bashrc files (and `--rcfile`'s, which the host names),
+  `~/.inputrc` and `/etc/inputrc`, terminfo's directories, the checks
+  that its directory still leads there. None of these prints what it
+  reads, and the startup files' own accesses carry UB_STARTUP. A site
+  never marked is merely shown to the host, the safe direction for a
+  mistake.
 - **Paths** are absolute, as the system gets them. On POSIX they are
   joined, not resolved: `.`, `..` and links remain, so `source ./s`
   shows `$PWD/./s`. A policy that cares resolves them itself.

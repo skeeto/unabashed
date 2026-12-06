@@ -2186,7 +2186,7 @@ static i32 b_fc(Shell *sh, Str *args, iz nargs, Arena scratch)
     Str full   = absolute(sh, &scratch, file);
     if (!status) {
         i32 err = 0;
-        Str src = readwholefile<OF_OWN>(sh, &scratch, file, &err);
+        Str src = readwholefile<W_HISTORY>(sh, &scratch, file, &err);
         if (!err) {
             b32 hist    = sh->opt[O_HISTORY];
             b32 verbose = sh->opt[O_VERBOSE];

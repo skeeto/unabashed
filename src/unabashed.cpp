@@ -517,14 +517,16 @@ struct Startup {
 // from HOME, a missing file skipped, other failures reported without a
 // line number ("bash: FILE: is a directory"). False if the file is not
 // there, so that the caller may try the next. Under busybox's rules
-// every failure is quiet and a return's status stays.
+// every failure is quiet and a return's status stays. own: OF_OWN for
+// a file at a fixed place, W_SOURCE for one a variable names.
+template<i32 own = OF_OWN>
 static b32 startupfile(Shell *sh, Arena scratch, Str name, Startup *s)
 {
     Str file = s->busybox ? name : tildefilename(sh, &scratch, name);
     if (!file.len) return 0;
     i32  err;
-    Str  src = readwholefile<OF_OWN>(sh, &scratch, file, &err);
-    Stat st  = pathstat(sh, scratch, file, 1|ST_OWN);
+    Str  src = readwholefile<own>(sh, &scratch, file, &err);
+    Stat st  = pathstat(sh, scratch, file, 1|own);  // ST_OWN is OF_OWN
     if (err==E_NOENT && st.err) return 0;
     Str bad = err ? errtext(err) : Str{};
     if (!st.err && st.type==FT_DIR) bad = "is a directory";
@@ -555,7 +557,7 @@ static void envfile(Shell *sh, Arena scratch, Str var, Startup *s)
     if (!g.value.len) return;
     // A copy: the file may assign the variable whose value this may be
     Str name = clone(&scratch, expandfilename(sh, &scratch, g.value));
-    if (name.len) startupfile(sh, scratch, name, s);
+    if (name.len) startupfile<W_SOURCE>(sh, scratch, name, s);
 }
 
 // bash's login files: /etc/profile, then the first of ~/.bash_profile,

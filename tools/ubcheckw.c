@@ -1568,6 +1568,12 @@ static int check(int quick)
         {"why: cd held, PATH not", "echo 'echo ran' >$T/d/p; PATH=$T/d:$PATH; x=$(p);"
          " cd $T/d; echo \"s=$? $x\"; rm $T/d/p", 0, "d: held\ns=1 ran",
          .hooks = H_ACCESS, .deny = "CHDIR STAT - $T/d\n", .reason = "held"},
+        // Files the script steers, asked though the shell reads them
+        {"steered: bind -f's $include", "printf '$include %s\\n' $T/f >$T/rc;"
+         " bind -f $T/rc 2>/dev/null; rm $T/rc", 0, .hooks = H_ACCESS,
+         .log = "BUILTIN OPEN r $T/f\n"},
+        {"steered: HOSTFILE", "HOSTFILE=$T/f; compgen -A hostname", 0, "data",
+         .hooks = H_ACCESS, .log = "CONFIG OPEN r $T/f\n"},
         {"deny: redirection", "echo a > $T/w; echo s=$?", 0, "w: no way\ns=1",
          .hooks = H_ACCESS, .deny = "OPEN wct $T/w", .reason = "no way"},
         {"deny: ENOENT", "echo a > $T/w", 1, "w: No such file or directory",

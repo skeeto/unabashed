@@ -2948,7 +2948,7 @@ static b32 isshellscript(Shell *sh, Arena a, Str path)
 static Str scriptinterp(Shell *sh, Arena *a, Str path)
 {
     Str full = absolute(sh, a, path);
-    Opened o = os_open(sh->os, *a, full, OF_READ|OF_OWN, 0);
+    Opened o = os_open(sh->os, *a, full, OF_READ|W_COMMAND, 0);
     if (o.err) return {};
     u8 buf[128];
     iz n = os_read(sh->os, o.h, buf, countof(buf));
@@ -3051,11 +3051,14 @@ static PfZone *shellzone(Shell *sh, Arena *a)
             dir  = dir.len ? dir : Str("/usr/share/zoneinfo");
             path = concat3(a, dir, "/", name);
         }
-        Stat st = pathstat(sh, *a, path, 1|ST_OWN);
+        // The system's own, else asked of the library's host
+        b32  asked = LIBMODE && !system;
+        Stat st    = pathstat(sh, *a, path, 1|(asked ? (i32)W_CONFIG : (i32)ST_OWN));
         if (!st.err && st.type==FT_FILE && st.size<=((iz)1<<20)) {
             Arena tmp = *a;
             i32   err = 0;
-            Str   s   = readwholefile<OF_OWN>(sh, &tmp, path, &err);
+            Str   s   = asked ? readwholefile<W_CONFIG>(sh, &tmp, path, &err)
+                              : readwholefile<OF_OWN>(sh, &tmp, path, &err);
             PfZone f  = err ? PfZone{} : parsetzif(&tmp, s);
             if (f.ok) {
                 *a = tmp;  // keep the file's tables

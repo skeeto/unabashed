@@ -600,10 +600,12 @@ static b32 hostblank(u8 c)
 // most 254 bytes (its fgets buffer), each a line of its own; # starts a
 // comment only where a word would; a leading address (a word starting
 // with a digit) is skipped; "$include FILE" reads FILE in its place.
+// own: OF_OWN for /etc/hosts, else W_CONFIG.
+template<i32 own>
 static void hostfile(Shell *sh, Arena *a, Buf *names, Str file, i32 depth)
 {
     i32    err  = 0;
-    Str    text = readwholefile<OF_OWN>(sh, a, file, &err);
+    Str    text = readwholefile<own>(sh, a, file, &err);
     for (Str rest = text; rest.len;) {
         Cut l = cut(rest, '\n');
         Str s = l.head;
@@ -623,7 +625,7 @@ static void hostfile(Shell *sh, Arena *a, Buf *names, Str file, i32 depth)
             while (e<s.len && !hostblank(s[e])) e++;
             if (depth < 32) {
                 Str inc = span(s.data+b, s.data+e);
-                hostfile(sh, a, names, inc, depth+1);
+                hostfile<W_CONFIG>(sh, a, names, inc, depth+1);
             }
             continue;
         }
@@ -656,7 +658,11 @@ static Slice<Str> comphosts(Shell *sh, Comp *c, Str w)
         Str file = g.set ? g.value : Str("/etc/hosts");
         Buf names(a, 256);
         print(&names, sh->hosts);
-        hostfile(sh, a, &names, file, 0);
+        if (LIBMODE && g.set) {
+            hostfile<W_CONFIG>(sh, a, &names, file, 0);
+        } else {
+            hostfile<OF_OWN>(sh, a, &names, file, 0);
+        }
         Str all = finish(&names);
         if (all.len > sh->hosts.len) {
             sfreestr(sh->store, sh->hosts);

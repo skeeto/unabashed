@@ -177,9 +177,10 @@ typedef struct {
     void      (*exit)(void *user, ub_exit const *);
     // Optional: each access to a file the script names (a redirection,
     // source, test, cd, a glob, a PATH search, a script read), with what
-    // it is for (ub_access.why), but not
-    // those the shell makes on its own (a program's first bytes,
-    // /dev/null, the password file). 0 allows it; a negated UB_E*
+    // it is for (ub_access.why), and the files the script steers the
+    // shell to read (BASH_ENV, INPUTRC, HOSTFILE, TZ), but not those the
+    // shell makes on its own at fixed places (a program's first bytes,
+    // /dev/null, the password file, the profile). 0 allows it; a negated UB_E*
     // refuses it, and any other value refuses it as -UB_EACCES. A
     // refusal fails as that error would, with *reason, if set, as its
     // message: its first line, up to 255 bytes. -UB_ENOENT without a

@@ -327,6 +327,7 @@ static Str rlword(Str s)
     return takehead(s, i);
 }
 
+template<i32 own>
 static b32 rlreadfile(Editor *, Shell *, Str name, i32 level, Arena);
 
 // Evaluate an $if test (§5.1)
@@ -427,6 +428,9 @@ static b32 rliftest(Editor *ed, Shell *sh, RlRead *r, Str args, Arena a)
     return 0;
 }
 
+// inc: what an $include is read for, W_BUILTIN under bind -f, else
+// W_CONFIG (the library's marks)
+template<i32 inc>
 static void rldirective(Editor *ed, Shell *sh, RlRead *r, Str s, Arena a)
 {
     s = rlskip(s);
@@ -454,7 +458,7 @@ static void rldirective(Editor *ed, Shell *sh, RlRead *r, Str s, Arena a)
     } else if (rlequal(d, "include")) {
         if (ed->ifoff) return;
         if (r->level < 32) {
-            rlreadfile(ed, sh, s.len>d.len ? rlskip(cuthead(s, d.len)) : Str(""), r->level+1, a);
+            rlreadfile<inc>(ed, sh, s.len>d.len ? rlskip(cuthead(s, d.len)) : Str(""), r->level+1, a);
             ed->rlreading = 0;  // as readline: the includer's later
                                 // messages lose their location
         }
@@ -607,12 +611,13 @@ static i32 rlkeyname(Editor *ed, Shell *sh, RlRead *r, Str k, Arena a)
     return key;
 }
 
+template<i32 inc>
 static void rlline(Editor *ed, Shell *sh, RlRead *r, Str line, Arena a)
 {
     line = rlskip(line);
     if (!line.len || line[0]=='#') return;
     if (line[0] == '$') {
-        rldirective(ed, sh, r, cuthead(line, 1), a);
+        rldirective<inc>(ed, sh, r, cuthead(line, 1), a);
         return;
     }
     if (ed->ifoff) return;
@@ -681,12 +686,14 @@ static void rlline(Editor *ed, Shell *sh, RlRead *r, Str line, Arena a)
     }
 }
 
-// Read an init file; false if it could not be read (silently)
+// Read an init file; false if it could not be read (silently). own:
+// OF_OWN for one at a fixed place, else what it is read for (W_*).
+template<i32 own>
 static b32 rlreadfile(Editor *ed, Shell *sh, Str name, i32 level, Arena a)
 {
     Str path = tildefilename(sh, &a, name);
     i32 err  = 0;
-    Str text = readwholefile<OF_OWN>(sh, &a, path, &err);
+    Str text = readwholefile<own>(sh, &a, path, &err);
     if (err) return 0;
     RlRead r = {};
     r.file  = name;
@@ -701,7 +708,8 @@ static b32 rlreadfile(Editor *ed, Shell *sh, Str name, i32 level, Arena a)
             if (!l[i]) l.len = i;  // a NUL ends the line
         }
         r.line++;
-        rlline(ed, sh, &r, l, a);
+        // A name from a file's contents is always asked
+        rlline<own==W_BUILTIN ? (i32)W_BUILTIN : (i32)W_CONFIG>(ed, sh, &r, l, a);
     }
     ed->rlreading = 0;
     return 1;
@@ -713,14 +721,19 @@ static void rlinit(Editor *ed, Shell *sh)
 {
     Arena a = *scratchat(sh, sh->capdepth+1);
     if (ed->rllast.len) {
-        rlreadfile(ed, sh, ed->rllast, 0, a);
+        Str last = ed->rllast;
+        if (LIBMODE && !(last=="~/.inputrc") && !(last=="/etc/inputrc")) {
+            rlreadfile<W_CONFIG>(ed, sh, last, 0, a);  // INPUTRC's
+        } else {
+            rlreadfile<OF_OWN>(ed, sh, last, 0, a);
+        }
     } else {
         Str rc = getplain(sh, &a, "INPUTRC").value;
         if (rc.len) {
-            if (rlreadfile(ed, sh, rc, 0, a)) ed->rllast = clone(&ed->perm, rc);
-        } else if (rlreadfile(ed, sh, "~/.inputrc", 0, a)) {
+            if (rlreadfile<W_CONFIG>(ed, sh, rc, 0, a)) ed->rllast = clone(&ed->perm, rc);
+        } else if (rlreadfile<OF_OWN>(ed, sh, "~/.inputrc", 0, a)) {
             ed->rllast = "~/.inputrc";
-        } else if (rlreadfile(ed, sh, "/etc/inputrc", 0, a)) {
+        } else if (rlreadfile<OF_OWN>(ed, sh, "/etc/inputrc", 0, a)) {
             ed->rllast = "/etc/inputrc";
         }
     }
@@ -1133,7 +1146,7 @@ static i32 b_bind(Shell *sh, Str *args, iz nargs, Arena scratch)
             builtinerror(sh, scratch, "bind", concat3(a, file, ": cannot read: ", errtext(err)));
             status = 1;
         } else {
-            rlreadfile(ed, sh, file, 0, scratch);
+            rlreadfile<W_BUILTIN>(ed, sh, file, 0, scratch);
         }
     }
     if (hasq) {
@@ -1180,7 +1193,7 @@ static i32 b_bind(Shell *sh, Str *args, iz nargs, Arena scratch)
     for (; i < nargs; i++) {
         RlRead r = {};
         r.file = "bind";
-        rlline(ed, sh, &r, args[i], scratch);
+        rlline<W_BUILTIN>(ed, sh, &r, args[i], scratch);
     }
     if (hasm) ed->vars.keymap = saved;
     return status;
