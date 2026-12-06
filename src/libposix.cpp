@@ -560,9 +560,13 @@ static Str lib_pinname(Arena *a, i32 fd, i32 *err)
         *a = save;
         return {};
     }
-    if (*buf!='/' || stat(buf, &st) || st.st_dev!=pin.st_dev || st.st_ino!=pin.st_ino) {
+    i32 serr = *buf!='/' ? -1 : stat(buf, &st) ? errno : 0;
+    if (serr || st.st_dev!=pin.st_dev || st.st_ino!=pin.st_ino) {
+        // Gone, or elsewhere; but a name the system won't show (a
+        // sandbox) fails as it does, not as removed
+        i32 e = serr>0 ? serr : 0;
         *a   = save;
-        *err = E_NOENT;
+        *err = e==EACCES || e==EPERM ? coreerr(e) : E_NOENT;
         return {};
     }
     return fromcstr(buf);

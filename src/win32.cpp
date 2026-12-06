@@ -3425,8 +3425,11 @@ static NamedPipe plt_namedpipe(Os *os, Arena *a, Str name, i32 how)
             pmode = 0;  // XP: no PIPE_REJECT_REMOTE_CLIENTS
             try_--;
             continue;
-        } else if (code==ERROR_ACCESS_DENIED && !name.data) {
+        } else if (code==ERROR_ACCESS_DENIED && !name.data && !LIBMODE) {
             continue;  // the name is taken
+            // (The library's run may be under a restricted token, which
+            // denies them all: with 64 random bits a name doesn't
+            // collide, so the denial is the error.)
         } else if (code) {
             r.err = errnum(code);
             return r;

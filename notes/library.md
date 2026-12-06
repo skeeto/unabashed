@@ -302,6 +302,55 @@ the records list, without calling the core.
   signal it while idle.
 - **`ub_free`** must not race any other call on the handle.
 
+**Running confined.** A host may confine its whole process before
+`ub_new`: a Landlock ruleset or seccomp on Linux, a Seatbelt profile on
+macOS, a restricted token on Windows. Programs inherit it, so spawn and
+wrap need no part in it. The library makes no thread of its own on
+POSIX, so a confinement applied to the process covers every run (on
+macOS a prompt's `\u` calls getpwuid_r, which may start system worker
+threads; Windows uses I/O helper threads and thread-pool waits, which
+a token covers). What the library touches on its own, and how each
+degrades when refused:
+- **POSIX:**
+  - the temporary directory for here-documents: access(2) picks the
+    first writable of TMPDIR, /tmp, /var/tmp, /usr/tmp, and where the
+    file is then refused (EACCES, EPERM, EROFS, as under Landlock, which
+    access(2) doesn't consult) the next is tried; with none, the
+    here-document fails as bash's does;
+  - `/dev/null`, for a std the run closes, and for `&` jobs' input;
+  - `/dev/tty`, stat only, to classify std;
+  - `/proc/self/status` for the umask, else the set-and-restore race
+    (see the guarantees above); `/proc/self/fd` for a directory pin's
+    name, else the name's own resolution; a host's thread is told by
+    tgkill, so `kill` of one is refused without /proc;
+  - directory pins (`O_DIRECTORY` opens of the run's directories),
+    which need read on macOS; without one, a program starts by chdir
+    to its directory's name;
+  - a program's first bytes (the `#!` sniff), and the files item 2 of
+    the access hook asks for;
+  - NSS (getpwuid_r) for `~user` and `\u`;
+  - pidfd and epoll (Linux), kqueue (macOS), each falling back to
+    polling; proc_pidinfo (macOS) for the descriptors to close in a
+    child, else closing up to the limit;
+  - Seatbelt must allow process-fork and process-exec;
+  - terminal ioctls, on the host's descriptors only, in terminal mode.
+- **Windows:**
+  - `NUL`;
+  - the run's TMP, TEMP and USERPROFILE for here-documents, each tried
+    in turn where the file is refused, and TEMP first for msys mode's
+    named files (a procsub read by name);
+  - named pipes (`\\.\pipe\unabashed-*`), whose creation a token's
+    denial fails at once with EACCES rather than retrying names;
+  - job objects: programs run without one where assignment is refused;
+  - the signal paths (chansend, softsig, TerminateProcess);
+  - the console's classification of std;
+  - advapi32 for entropy.
+
+A refusal by the system reads as its error (`f: Permission denied`, or
+macOS's `Operation not permitted`), never a hook's reason. The confined
+checks (`ubhost --check --confined`, see Testing) run every case under
+such a confinement.
+
 
 ## Terminal mode
 
@@ -907,6 +956,23 @@ The cases cover:
 - on POSIX, `UB_TERMINAL`: every case but the pty ones again with the
   flag and no terminal (the "flag:" cases), the refusal of a host that
   does not lead its terminal's session, and the terminal cases below.
+
+**`ubhost --check --confined`** (Linux, macOS) runs the same cases,
+the terminal ones too, in a fresh ubhost it executes (`--confined-in
+H`; a forked ASan process maps its allocator unevenly), confined as a
+host may confine itself (Running confined above): writes only beneath /tmp and /dev,
+TMPDIR at $T/tmp, and nothing readable beneath a directory $H
+(/var/tmp/ubcheck.h.PID) that the unconfined parent makes and
+removes. Landlock (Linux, by syscall, the ABI declared in ubcheck.c)
+can only allow, so $H is left out by granting reads on every other
+entry of / and /var/tmp, which therefore can't be listed; macOS uses a
+Seatbelt profile. Confined-only cases read $H's file (plain error,
+asked of the hook first), write to $HOME (refused), make a 200 KiB
+here-document in TMPDIR, fall back from a TMPDIR of $HOME that
+access(2) passes but Landlock refuses, run jobs, pipelines, procsubs
+and kill, and on Linux try `kill -0` of an idle host thread's id ($HT,
+refused). `ubhost --confine DIR[,DIR...][,-HIDDEN] ARGS` runs `ubhost
+ARGS` so confined, writes beneath the DIRs only.
 
 **The terminal cases** (POSIX) each run in a child of the check that
 leads a fresh pty's session, its group in front, the pty its descriptors

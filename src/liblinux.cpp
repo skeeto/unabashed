@@ -52,17 +52,13 @@ static void drainwatch(Lib *l)
     }
 }
 
-// A thread of the host's, whose id kill takes for the host.
+// A thread of the host's, whose id kill takes for the host: one tgkill
+// reaches in this process (signal 0 sends nothing). Unlike a look in
+// /proc/self/task, it works where /proc is hidden, as in a sandbox.
 static b32 hostthread(i64 tid)
 {
-    char path[48] = "/proc/self/task/";
-    i32  len = 16;
-    char digits[24];
-    i32  nd = 0;
-    for (i64 v = tid; v > 0; v /= 10) digits[nd++] = (char)('0' + v%10);
-    while (nd) path[len++] = digits[--nd];
-    path[len] = 0;
-    return tid>0 && !access(path, F_OK);
+    if (tid<=0 || tid>0x7fffffff) return 0;
+    return !syscall(SYS_tgkill, (long)getpid(), (long)tid, 0);
 }
 
 // The name /proc gives the descriptor, where /proc is mounted: a

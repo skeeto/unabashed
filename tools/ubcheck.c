@@ -12,6 +12,7 @@
 // a terminal's host would (termchild). Included by ubhost.c.
 // This is free and unencumbered software released into the public domain.
 #include <dirent.h>
+#include <limits.h>
 #include <poll.h>
 #include <stdarg.h>
 #include <sys/file.h>
@@ -23,12 +24,149 @@
 #include <time.h>
 #if __linux__
 #include <sys/prctl.h>
+#include <sys/syscall.h>
 #endif
 #if __APPLE__
 #include <libproc.h>
 #include <mach/mach.h>
 #include <mach/mach_time.h>
 #include <mach/mach_vm.h>
+#endif
+
+// Confinement, as a host may confine itself before ub_new: writes only
+// beneath the directories wdirs names (comma-separated), reads anywhere
+// but beneath hidden, if any. The process's programs inherit it.
+// Linux: Landlock, with its ABI declared here (linux/landlock.h), and
+// hidden left out by granting reads on each of its ancestors' other
+// entries, so its ancestors can't be listed. macOS: Seatbelt.
+#if __linux__
+enum {
+    LL_EXECUTE = 1<<0, LL_WRITE_FILE = 1<<1, LL_READ_FILE = 1<<2,
+    LL_READ_DIR = 1<<3, LL_REMOVE_DIR = 1<<4, LL_REMOVE_FILE = 1<<5,
+    LL_MAKE_CHAR = 1<<6, LL_MAKE_DIR = 1<<7, LL_MAKE_REG = 1<<8,
+    LL_MAKE_SOCK = 1<<9, LL_MAKE_FIFO = 1<<10, LL_MAKE_BLOCK = 1<<11,
+    LL_MAKE_SYM = 1<<12, LL_REFER = 1<<13, LL_TRUNCATE = 1<<14,
+    LL_READ  = LL_READ_FILE|LL_READ_DIR,
+    LL_WRITE = LL_WRITE_FILE|LL_REMOVE_DIR|LL_REMOVE_FILE|LL_MAKE_CHAR|
+               LL_MAKE_DIR|LL_MAKE_REG|LL_MAKE_SOCK|LL_MAKE_FIFO|
+               LL_MAKE_BLOCK|LL_MAKE_SYM|LL_REFER|LL_TRUNCATE,
+};
+#ifndef SYS_landlock_create_ruleset
+#  define SYS_landlock_create_ruleset 444
+#  define SYS_landlock_add_rule       445
+#  define SYS_landlock_restrict_self  446
+#endif
+struct llbeneath {
+    uint64_t allowed;
+    int32_t  parent;
+} __attribute__((packed));
+
+static int lladd(int rs, char const *path, uint64_t allowed, uint64_t handled)
+{
+    struct llbeneath b = {0};
+    b.parent = open(path, O_PATH|O_CLOEXEC);
+    if (b.parent < 0) return errno==ENOENT || errno==EACCES ? 0 : -1;
+    struct stat st;
+    if (fstat(b.parent, &st)) {
+        close(b.parent);
+        return -1;
+    }
+    b.allowed = allowed & handled;
+    if (!S_ISDIR(st.st_mode)) {
+        // a file takes only a file's rights
+        b.allowed &= LL_EXECUTE|LL_WRITE_FILE|LL_READ_FILE|LL_TRUNCATE;
+    }
+    int r = b.allowed ? (int)syscall(SYS_landlock_add_rule, rs, 1, &b, 0) : 0;
+    close(b.parent);
+    return r;
+}
+
+// Reads on every entry of dir but skip, and of each directory leading to
+// it (dir's own entries, a level at a time)
+static int llsiblings(int rs, char const *hidden, uint64_t handled)
+{
+    char dir[PATH_MAX] = "/";
+    char const *p = hidden + 1;
+    for (;;) {
+        char const *e = strchr(p, '/');
+        size_t len = e ? (size_t)(e-p) : strlen(p);
+        DIR *d = opendir(dir);
+        if (!d) return -1;
+        for (struct dirent *de; (de = readdir(d));) {
+            if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+            if (strlen(de->d_name)==len && !strncmp(de->d_name, p, len)) continue;
+            char path[PATH_MAX+256];
+            snprintf(path, sizeof(path), "%s%s%s", dir, *dir&&dir[strlen(dir)-1]=='/' ? "" : "/",
+                     de->d_name);
+            if (lladd(rs, path, LL_READ, handled)) {
+                closedir(d);
+                return -1;
+            }
+        }
+        closedir(d);
+        if (!e) return 0;
+        size_t dl = strlen(dir);
+        snprintf(dir+dl, sizeof(dir)-dl, "%s%.*s", dl>1 ? "/" : "", (int)len, p);
+        p = e + 1;
+    }
+}
+
+static int confine(char const *wdirs, char const *hidden)
+{
+    int abi = (int)syscall(SYS_landlock_create_ruleset, 0, 0, 1);
+    if (abi < 1) {
+        fprintf(stderr, "ubhost: no Landlock: %s\n", strerror(errno));
+        return -1;
+    }
+    uint64_t handled = LL_READ|LL_WRITE;
+    if (abi < 2) handled &= ~(uint64_t)LL_REFER;
+    if (abi < 3) handled &= ~(uint64_t)LL_TRUNCATE;
+    uint64_t attr = handled;  // landlock_ruleset_attr's first field
+    int rs = (int)syscall(SYS_landlock_create_ruleset, &attr, sizeof(attr), 0);
+    if (rs < 0) return -1;
+    int bad = hidden ? llsiblings(rs, hidden, handled) : lladd(rs, "/", LL_READ, handled);
+    char buf[4096];
+    snprintf(buf, sizeof(buf), "%s", wdirs);
+    for (char *w = strtok(buf, ","); w && !bad; w = strtok(0, ",")) {
+        bad = lladd(rs, w, LL_READ|LL_WRITE, handled);
+    }
+    if (bad || prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) ||
+            syscall(SYS_landlock_restrict_self, rs, 0)) {
+        fprintf(stderr, "ubhost: confining: %s\n", strerror(errno));
+        close(rs);
+        return -1;
+    }
+    close(rs);
+    return 0;
+}
+#elif __APPLE__
+int sandbox_init(char const *profile, uint64_t flags, char **err);
+
+static int confine(char const *wdirs, char const *hidden)
+{
+    static char prof[8192];
+    int n = snprintf(prof, sizeof(prof),
+                     "(version 1)(allow default)(deny file-write* (require-all");
+    char buf[4096];
+    snprintf(buf, sizeof(buf), "%s", wdirs);
+    for (char *w = strtok(buf, ","); w; w = strtok(0, ",")) {
+        char real[PATH_MAX];
+        n += snprintf(prof+n, sizeof(prof)-n, " (require-not (subpath \"%s\"))",
+                      realpath(w, real) ? real : w);
+    }
+    n += snprintf(prof+n, sizeof(prof)-n, "))");
+    if (hidden) {
+        char real[PATH_MAX];
+        n += snprintf(prof+n, sizeof(prof)-n, "(deny file-read* (subpath \"%s\"))",
+                      realpath(hidden, real) ? real : hidden);
+    }
+    char *err = 0;
+    if (n>=(int)sizeof(prof) || sandbox_init(prof, 0, &err)) {
+        fprintf(stderr, "ubhost: confining: %s\n", err ? err : "profile too long");
+        return -1;
+    }
+    return 0;
+}
 #endif
 
 // Built with AddressSanitizer: its quarantine holds freed blocks back,
@@ -446,10 +584,11 @@ static int onaccess(void *user, ub_access const *a, char const **reason)
     *p = 0;
     static char line[8192];  // not on the run's stack
     size_t tlen = strlen(tdir), mlen = strlen(tmpdir);
-    if (!strncmp(a->path, tdir, tlen)) {
-        snprintf(line, sizeof(line), "%s%s %s %s $T%s\n", why, s, op, fl, a->path+tlen);
-    } else if (!strncmp(a->path, tmpdir, mlen)) {
+    // the longer of the two (TMPDIR may be under $T)
+    if (!strncmp(a->path, tmpdir, mlen) && (mlen>tlen || strncmp(a->path, tdir, tlen))) {
         snprintf(line, sizeof(line), "%s%s %s %s $TMP%s\n", why, s, op, fl, a->path+mlen);
+    } else if (!strncmp(a->path, tdir, tlen)) {
+        snprintf(line, sizeof(line), "%s%s %s %s $T%s\n", why, s, op, fl, a->path+tlen);
     } else {
         snprintf(line, sizeof(line), "%s%s %s %s %s\n", why, s, op, fl, a->path);
     }
@@ -2200,10 +2339,53 @@ static int checkterms(int quick)
     return fails;
 }
 
-static int check(char *argv0, int quick)
+// A thread of the host's, idle, whose id ($HT) a confined case kills
+#if __linux__
+static volatile pid_t idletid;
+static void *idler(void *arg)
+{
+    (void)arg;
+    idletid = (pid_t)syscall(SYS_gettid);
+    for (;;) pause();
+}
+#endif
+
+// confined: under confine (--check --confined): writes only in /tmp and
+// /dev, with $T/tmp as TMPDIR, and nothing readable in $H, a directory
+// that this process makes, then removes once a fresh ubhost (exec'd, as
+// a forked ASan process maps its allocator unevenly) has run the check
+// confined: "--check [--quick] --confined-in H".
+static int check(char *argv0, int quick, int confined, char const *in)
 {
     int reps = quick ? 1 : 3;
     if (!realpath(argv0, self)) snprintf(self, sizeof(self), "%s", argv0);
+    static char hidden[256];
+    if (in) {
+        snprintf(hidden, sizeof(hidden), "%s", in);
+        setenv("H", hidden, 1);
+        confined = 1;
+    } else if (confined) {
+        snprintf(hidden, sizeof(hidden), "/var/tmp/ubcheck.h.%ld", (long)getpid());
+        mkdir(hidden, 0700);
+        char hf[300];
+        snprintf(hf, sizeof(hf), "%s/f", hidden);
+        int fd = open(hf, O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0600);
+        if (fd<0 || write(fd, "secret\n", 7)!=7) return 1;
+        close(fd);
+        fflush(stdout);
+        pid_t kid = fork();
+        if (kid < 0) return 1;
+        if (!kid) {
+            char *args[] = {self, "--check", "--confined-in", hidden, quick ? "--quick" : 0, 0};
+            execv(self, args);
+            _exit(126);
+        }
+        int status = 0;
+        while (waitpid(kid, &status, 0)<0 && errno==EINTR) {}
+        unlink(hf);
+        rmdir(hidden);
+        return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+    }
     snprintf(outpath, sizeof(outpath), "/tmp/ubcheck.%ld", (long)getpid());
     #if __linux__
     prctl(PR_SET_CHILD_SUBREAPER, 1);
@@ -2240,11 +2422,26 @@ static int check(char *argv0, int quick)
         close(fd);
     }
     setenv("T", tdir, 1);
+    if (confined) {
+        snprintf(tpath, sizeof(tpath), "%s/tmp", tdir);
+        mkdir(tpath, 0700);
+        setenv("TMPDIR", tpath, 1);
+        tmpdir = getenv("TMPDIR");
+        #if __linux__
+        pthread_t it;
+        pthread_create(&it, 0, idler, 0);
+        while (!idletid) usleep(1000);
+        char ht[24];
+        snprintf(ht, sizeof(ht), "%ld", (long)idletid);
+        setenv("HT", ht, 1);
+        #endif
+        if (confine("/tmp,/dev", hidden)) return 1;
+    }
 
     // Sized once, so that no snapshot sees the host's heap grow
     snapshot(&before);
     snapshot(&after);
-    printf("ubhost --check%s\n", quick ? " --quick" : "");
+    printf("ubhost --check%s%s\n", quick ? " --quick" : "", confined ? " --confined" : "");
     fflush(stdout);
     char f[64], big[64];
     snprintf(f, sizeof(f), "/tmp/ubcheck.out.%ld", (long)getpid());
@@ -2724,6 +2921,36 @@ static int check(char *argv0, int quick)
     Case after = {"a run after the sweep", "echo ok", 0, "ok"};
     fails += !checkcase(&after, 1);
 
+    // Under confinement, what the system refuses fails as it does, and
+    // what the library makes itself works
+    static char envhome[600];
+    snprintf(envhome, sizeof(envhome), "TMPDIR=%s", getenv("HOME") ? getenv("HOME") : "/");
+    Case ccases[] = {
+        {"confined: hidden", "cat $H/f 2>/dev/null; echo s=$?; read x 2>/dev/null <$H/f;"
+         " echo \"r=$? $x\"", 0, "s=1\nr=1 \n", .notout = "secret"},
+        {"confined: hidden, asked", "read x 2>/dev/null <$H/f; echo r=$?", 0, "r=1",
+         .hooks = H_ACCESS, .log = "REDIRECT OPEN r /var/tmp/ubcheck.h."},
+        {"confined: writes refused", "f=$HOME/.ubcheck.$$; echo x 2>/dev/null >$f; echo s=$?;"
+         " sh -c \": >$f\" 2>/dev/null || echo refused; rm -f $f", 0, "s=1\nrefused\n"},
+        {"confined: here-document", "x=$(head -c 204800 /dev/zero | tr '\\0' a);"
+         " cat <<E | wc -c\n$x\nE", 0, "204801", .hooks = H_ACCESS,
+         .log = "HEREDOC TEMPFILE rwcx $TMP\n"},
+        {"confined: TMPDIR refused, the next", "x=$(printf %070000d 0); cat <<E | wc -c\n$x\nE",
+         0, "70001", .hooks = H_ACCESS, .baseenv = 1, .envx = envhome},
+        {"confined: programs", "sleep 1 & p=$!; kill $p; wait $p; echo w=$?;"
+         " sleep 0.1 & wait; echo a | tr a b; cat <(echo c); echo d > >(cat); wait; jobs;"
+         " echo end", 0, "w=143\nb\nc\nd\nend"},
+        {"confined: procsub by name", "diff <(seq 3) <(seq 3) && echo same", 0, "same"},
+        #if __linux__
+        {"confined: a host thread", "kill -CONT $HT 2>/dev/null; echo s=$?", 0, "s=1"},
+        #endif
+    };
+    if (confined) {
+        for (size_t i = 0; i < sizeof(ccases)/sizeof(*ccases); i++) {
+            fails += !checkcase(ccases+i, reps);
+        }
+    }
+
     fails += !checkconcurrent(8, quick ? 10 : 50);
     fails += checkterms(quick);
 
@@ -2741,6 +2968,7 @@ static int check(char *argv0, int quick)
     close(other);
     unlink(lockpath);
     unlink(outpath);
+    if (confined) unsetenv("TMPDIR");
     char rm[300];
     snprintf(rm, sizeof(rm), "rm -rf %s", tdir);
     if (system(rm)) printf("cannot remove %s\n", tdir);

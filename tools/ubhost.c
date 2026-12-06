@@ -19,7 +19,11 @@
 // forwarded too, as Prospero does, so that the run sees its programs'
 // stops at once; UBHOST_NOCHLD=1 stops that, for its fallback.
 //
-// "ubhost --check [--quick]" checks the host contract (ubcheck.c);
+// "ubhost --check [--quick] [--confined]" checks the host contract
+// (ubcheck.c), confined: writes only in /tmp and /dev, a directory
+// unreadable (Landlock on Linux, Seatbelt on macOS), as a host that
+// confines itself before ub_new; "ubhost --confine DIR[,DIR][,-HIDDEN]
+// ARGS" is ubhost ARGS so confined;
 // "ubhost --term-case N [--quick]" is its child for a terminal case, and
 // "--tcgrab", "--tcfront [MS]" and "--pgsleep" are programs that cases
 // run.
@@ -159,6 +163,25 @@ static int wrap(int argc, char **argv)
 
 int main(int argc, char **argv)
 {
+    if (argc>2 && !strcmp(argv[1], "--confine")) {
+        // DIR[,DIR...][,-HIDDEN]: writes only beneath the DIRs, reads
+        // nowhere beneath HIDDEN, then as without the option
+        static char dirs[4096];
+        char const *hidden = 0;
+        snprintf(dirs, sizeof(dirs), "%s", argv[2]);
+        char *h = strstr(dirs, ",-");
+        if (h) {
+            *h = 0;
+            hidden = h + 2;
+        } else if (dirs[0] == '-') {
+            hidden = dirs + 1;
+            dirs[0] = 0;
+        }
+        if (confine(dirs, hidden)) return 126;
+        argv[2] = argv[0];
+        argv += 2;
+        argc -= 2;
+    }
     if (argc>1 && !strcmp(argv[1], "--wrap")) {
         return wrap(argc, argv);
     }
@@ -167,7 +190,14 @@ int main(int argc, char **argv)
         signal(SIGPIPE, SIG_IGN);  // as every macOS host must
         signal(SIGXFSZ, SIG_IGN);
         #endif
-        return check(argv[0], argc>2 && !strcmp(argv[2], "--quick"));
+        int quick = 0, confined = 0;
+        char const *in = 0;
+        for (int i = 2; i < argc; i++) {
+            quick    |= !strcmp(argv[i], "--quick");
+            confined |= !strcmp(argv[i], "--confined");
+            if (!strcmp(argv[i], "--confined-in") && i+1<argc) in = argv[++i];
+        }
+        return check(argv[0], quick, confined, in);
     }
     if (argc>2 && !strcmp(argv[1], "--term-case")) {
         return termchild(argv[0], atoi(argv[2]), argc>3 && !strcmp(argv[3], "--quick"));
