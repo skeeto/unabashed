@@ -93,6 +93,26 @@ enum : i32 {  // os_open flags
     // so that the library can leave it out of what a host is shown. The
     // platforms ignore the bit. In the executables it is zero.
     OF_OWN    = LIBMODE ? 1<<30 : 0,
+
+    // What an access the script names is for, as the library's access hook
+    // is told (ub_access.why, the same numbers): OR'd into os_open's flags
+    // or os_stat's follow as OF_OWN is, and stored in *err before os_list,
+    // never kept. Zero in the executables, which never see them.
+    W_SHIFT    = 24,
+    W_MASK     = LIBMODE ?  31<<W_SHIFT : 0,
+    W_REDIRECT = LIBMODE ?   1<<W_SHIFT : 0,
+    W_SOURCE   = LIBMODE ?   2<<W_SHIFT : 0,
+    W_SCRIPT   = LIBMODE ?   3<<W_SHIFT : 0,
+    W_COMMAND  = LIBMODE ?   4<<W_SHIFT : 0,
+    W_CHDIR    = LIBMODE ?   5<<W_SHIFT : 0,
+    W_CDPATH   = LIBMODE ?   6<<W_SHIFT : 0,
+    W_TEST     = LIBMODE ?   7<<W_SHIFT : 0,
+    W_GLOB     = LIBMODE ?   8<<W_SHIFT : 0,
+    W_COMPLETE = LIBMODE ?   9<<W_SHIFT : 0,
+    W_HISTORY  = LIBMODE ?  10<<W_SHIFT : 0,
+    W_HEREDOC  = LIBMODE ?  11<<W_SHIFT : 0,
+    W_BUILTIN  = LIBMODE ?  12<<W_SHIFT : 0,
+    W_CONFIG   = LIBMODE ?  13<<W_SHIFT : 0,
 };
 enum : i32 { ST_OWN = OF_OWN };  // the same, for os_stat
 
@@ -590,6 +610,8 @@ static void    os_racy(Os *);
 // lib_sniff is what the kernel would make of starting program path
 // (absolute), following #! interpreters: E_NOEXEC for one the core would
 // run as shell code, E_ACCES for one it cannot start; 0 to just try.
+// lib_startup marks the time the startup or logout files run (on 1,
+// then 0), for the access hook.
 // lib_exitwanted says whether the host wants lib_exit's call, the run's
 // state as it ends (status as sh_main returns it; pwd and cwd empty for
 // none; env unknown when !envok). lib_exitbase records the exports the
@@ -602,6 +624,7 @@ static b32     lib_term(Os *);
 static void    lib_stopwait(Os *, i32 delta);
 static u64     lib_ttybits(Os *);
 static i32     lib_sniff(Os *, Arena scratch, Str path);
+static void    lib_startup(Os *, b32 on);
 static b32     lib_exitwanted(Os *);
 static void    lib_exitbase(Os *, Arena *, Slice<Str> env, b32 ok);
 static void    lib_exit(Os *, Arena, i32 status, Str pwd, Str cwd, Slice<Str> env, b32 envok);

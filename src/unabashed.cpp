@@ -614,7 +614,7 @@ static void startup(Shell *sh, Arena scratch, Str argv0, Startup *s)
             // As busybox, quietly not when it is no directory, and
             // neither CDPATH nor a message for a relative one
             Str  dir = absolute(sh, &scratch, s->dir);
-            Stat st  = pathstat(sh, scratch, dir, 1);
+            Stat st  = pathstat(sh, scratch, dir, 1|W_CHDIR);
             if (!st.err && st.type==FT_DIR) cdto(sh, "cd", dir, scratch);
         }
         if (sh->interactive) envfile(sh, scratch, "ENV", s);
@@ -659,10 +659,12 @@ static void logoutfiles(Shell *sh, Arena scratch)
     sh->loggedout = 1;
     Startup s  = {};
     i32 status = sh->status;
+    if constexpr (LIBMODE) lib_startup(sh->os, 1);
     startupfile(sh, scratch, "~/.bash_logout", &s);
     if (sh->pathmode == PM_MSYS) {
         startupfile(sh, scratch, "/etc/bash.bash_logout", &s);
     }
+    if constexpr (LIBMODE) lib_startup(sh->os, 0);
     sh->status = status;
 }
 
@@ -2315,7 +2317,10 @@ static i32 sh_main(Os *os, OsInfo *osinfo)
         }
         if (!selftest_) {
             st.posix = sh->opt[O_POSIX];
+            // An escape out of the startup files ends the run
+            if constexpr (LIBMODE) lib_startup(sh->os, 1);
             startup(sh, scratch, info->nargs ? info->args[0] : Str("bash"), &st);
+            if constexpr (LIBMODE) lib_startup(sh->os, 0);
             // As bash: the restrictions start after the startup files
             sh->rshell |= st.restricted;
             sh->shopt[S_RESTRICTED_SHELL] = sh->rshell;
@@ -2364,10 +2369,10 @@ static i32 sh_main(Os *os, OsInfo *osinfo)
         } else if (file.data) {
             // A script file
             i32  err;
-            Str  src = readwholefile(sh, &scratch, file, &err);
+            Str  src = readwholefile<W_SCRIPT>(sh, &scratch, file, &err);
             if (err) {
                 // Windows may refuse to open a directory (.) at all
-                Stat d = pathstat(sh, scratch, file, 1);
+                Stat d = pathstat(sh, scratch, file, 1|W_SCRIPT);
                 err = !d.err && d.type==FT_DIR ? 0 : err;
             }
             Got  path = getplain(sh, &scratch, "PATH");
@@ -2377,10 +2382,10 @@ static i32 sh_main(Os *os, OsInfo *osinfo)
                 for (Str rest = path.value;;) {
                     Cut c = cut(rest, listsep(sh));
                     Str cand = joinpath(&scratch, c.head.len ? c.head : Str("."), file);
-                    Stat cs = pathstat(sh, scratch, cand, 1);
+                    Stat cs = pathstat(sh, scratch, cand, 1|W_SCRIPT);
                     if (!cs.err && cs.type==FT_FILE) {
                         i32 e = 0;
-                        Str s = readwholefile(sh, &scratch, cand, &e);
+                        Str s = readwholefile<W_SCRIPT>(sh, &scratch, cand, &e);
                         if (!e) {
                             file = cand;
                             src  = s;
@@ -2393,7 +2398,7 @@ static i32 sh_main(Os *os, OsInfo *osinfo)
                 }
                 sh->iname = file;
             }
-            Stat st  = pathstat(sh, scratch, file, 1);
+            Stat st  = pathstat(sh, scratch, file, 1|W_SCRIPT);
             Str  bad = {};
             if (!err && !st.err && st.type==FT_DIR) {
                 bad = errtext(E_ISDIR);

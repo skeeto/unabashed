@@ -23,7 +23,7 @@
 // fills (ub_config, ub_cmd) zero means the default, or off: a host
 // written for an older version, its structs zeroed, builds and runs as
 // before. Build the host with the header beside the library's source.
-#define UB_VERSION 0x000900
+#define UB_VERSION 0x000a00
 
 #ifdef __cplusplus
 extern "C" {
@@ -59,6 +59,9 @@ typedef struct {                // a file the script names, for ub_config.access
                                 // remain); Windows native, forward slashes,
                                 // devices as //./NUL. UB_TEMPFILE: the
                                 // directory it is made in
+    int         why;            // what it is for: UB_WHY_OTHER ...
+                                // UB_WHY_CONFIG, with UB_STARTUP or'd in
+                                // (from 0.10.0)
 } ub_access;
 enum {                          // ub_access.op
     UB_OPEN = 1,                // open, flags as asked; also a rename's
@@ -77,6 +80,31 @@ enum {                          // ub_access.flags
     UB_EXEC = 1<<7,             // with UB_STAT, as test -x asks (UB_READ
                                 // for -r, UB_WRITE for -w; from 0.10.0)
 };
+enum {                          // ub_access.why & 0xff
+    UB_WHY_OTHER,               // none below (pwd -P, links read)
+    UB_WHY_REDIRECT,            // < > >> <> &>, exec N<, $(<f), the
+                                // noclobber check, a process
+                                // substitution's file (Windows)
+    UB_WHY_SOURCE,              // source and ., BASH_ENV, ENV
+    UB_WHY_SCRIPT,              // a script the shell reads: bash FILE,
+                                // a program without #!
+    UB_WHY_COMMAND,             // finding a program: PATH, hash, type,
+                                // command, exec, a #! line
+    UB_WHY_CHDIR,               // cd, pushd, popd: the directory it
+                                // decides on
+    UB_WHY_CDPATH,              // cd's probes: CDPATH, .., -P's links
+    UB_WHY_TEST,                // test, [, [[ ]]
+    UB_WHY_GLOB,                // pathname expansion, compgen -G, and
+                                // completion's patterns
+    UB_WHY_COMPLETE,            // completion
+    UB_WHY_HISTORY,             // the history file, fc
+    UB_WHY_HEREDOC,             // a here-document's file
+    UB_WHY_BUILTIN,             // bind -f, cygpath -f
+    UB_WHY_CONFIG,              // a file a variable names for the shell
+                                // (INPUTRC, HOSTFILE, TZ), or $include
+};
+enum { UB_STARTUP = 0x100 };    // ub_access.why: made while the startup
+                                // or logout files run
 
 typedef struct {                // a program about to start, for ub_config.spawn
     char const        *path;    // absolute: the image (Windows: ComSpec for
@@ -148,7 +176,8 @@ typedef struct {
     // returning a negated error), as by a cancel or out of memory.
     void      (*exit)(void *user, ub_exit const *);
     // Optional: each access to a file the script names (a redirection,
-    // source, test, cd, a glob, a PATH search, a script read), but not
+    // source, test, cd, a glob, a PATH search, a script read), with what
+    // it is for (ub_access.why), but not
     // those the shell makes on its own (a program's first bytes,
     // /dev/null, the password file). 0 allows it; a negated UB_E*
     // refuses it, and any other value refuses it as -UB_EACCES. A

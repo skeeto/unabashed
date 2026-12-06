@@ -657,7 +657,7 @@ static i32 b_source(Shell *sh, Str *args, iz nargs, Arena scratch)
         for (Str rest = g.value; g.set;) {
             Cut c = cut(rest, listsep(sh));
             Str cand = joinpath(&scratch, c.head.len ? c.head : Str("."), file);
-            Stat st = pathstat(sh, scratch, cand, 1);
+            Stat st = pathstat(sh, scratch, cand, 1|W_SOURCE);
             if (!st.err && st.type==FT_FILE) {
                 path  = cand;
                 found = 1;
@@ -676,14 +676,14 @@ static i32 b_source(Shell *sh, Str *args, iz nargs, Arena scratch)
         // sourcepath, which then searches nothing
         return sourcenotfound(sh, scratch, name, file, cmd);
     }
-    Stat st = pathstat(sh, scratch, path, 1);
+    Stat st = pathstat(sh, scratch, path, 1|W_SOURCE);
     if (!st.err && st.type==FT_DIR) {
         Str msg = concat(&scratch, file, ": is a directory");
         builtinerror(sh, scratch, name, msg);
         return 1;
     }
     i32 err;
-    Str src = readwholefile(sh, &scratch, path, &err);
+    Str src = readwholefile<W_SOURCE>(sh, &scratch, path, &err);
     if (err) {
         Str msg = concat3(&scratch, file, Str(": "), errtext(err));
         shellerror(sh, scratch, msg);
@@ -2373,6 +2373,7 @@ static Str cdcanon(Shell *sh, Arena *a, Str path)
 // link in it followed as it comes, so that a later .. leaves where the
 // link led. Null data on failure, the reason in *err: a component that
 // is missing or under no directory, or more links than MAXSYMLINKS.
+template<i32 why>
 static Str physpath(Shell *sh, Arena *a, Str path, i32 *err)
 {
     i32 nlink = 0;
@@ -2400,7 +2401,7 @@ static Str physpath(Shell *sh, Arena *a, Str path, i32 *err)
         out = out.len==root.len ? concat(a, out, comp) : concat3(a, out, Str("/"), comp);
         Str link = os_readlink(sh->os, a, out);
         if (!link.data) {
-            Stat st = os_stat(sh->os, *a, out, 0);
+            Stat st = os_stat(sh->os, *a, out, 0|why);
             if (st.err) {
                 *err = st.err;
                 return {};
@@ -2493,6 +2494,7 @@ static i32 b_cd(Shell *sh, Str *args, iz nargs, Arena scratch)
 }
 
 static i32 cdtry(Shell *, Arena, Str, b32, b32, b32, i32 *);
+template<i32 why>
 static Str spellpath(Shell *, Arena *, Str);
 
 // cd, its messages under name (pushd and popd run it as bash does)
@@ -2564,7 +2566,7 @@ static i32 cdas(Shell *sh, Str name, Str *args, iz nargs, Arena scratch)
         }
     }
     if (r<0 && sh->shopt[S_CDSPELL] && sh->interactive) {
-        Str fix = spellpath(sh, &scratch, dir);
+        Str fix = spellpath<W_CDPATH>(sh, &scratch, dir);
         if (fix.data && (r = cdtry(sh, scratch, fix, physical, 0, 0, &err))>=0) {
             bprint(sh, fix);
             bprint(sh, "\n");
@@ -2608,7 +2610,7 @@ static Str diskcase(Shell *sh, Arena *a, Str path)
         if (comp!="." && comp!="..") {
             Arena   t    = *a;
             i32     derr = 0;
-            Dirent *list = pathlist(sh, &t, dir, &derr);
+            Dirent *list = pathlist<W_CDPATH>(sh, &t, dir, &derr);
             for (Dirent *d = list; d; d = d->next) {
                 if (d->name.len==comp.len && equalfold(d->name, comp)) {
                     copybytes(comp.data, d->name.data, comp.len);
@@ -2645,10 +2647,10 @@ static i32 cdhere(Shell *sh, Arena scratch, Str dir, Str target, Str old,
     }
     b32 ok = 1;
     if (t.data) {
-        Stat st = pathstat(sh, scratch, t, 1);
+        Stat st = pathstat(sh, scratch, t, 1|W_CHDIR);
         if (st.err || st.type!=FT_DIR) return -1;
         i32 perr = 0;
-        Str dest = physpath(sh, &scratch, t, &perr);
+        Str dest = physpath<W_CDPATH>(sh, &scratch, t, &perr);
         ok = setcwd(sh, scratch, dest.data ? dest : canonpath(&scratch, t), old);
     } else {
         if (!sh->wdlost) getcwderror(sh, scratch, "cd", gerr);
@@ -2686,13 +2688,13 @@ static i32 cdlost(Shell *sh, Arena scratch, Str dir, Str old, b32 printdir,
     b32 ok = 1;
     if (up) {
         Str  t  = canonpath(&scratch, joinpath(&scratch, sh->cwd, dir));
-        Stat st = pathstat(sh, scratch, t, 1);
+        Stat st = pathstat(sh, scratch, t, 1|W_CHDIR);
         if (st.err || st.type!=FT_DIR) {
             *err = st.err ? st.err : E_NOTDIR;
             return -1;
         }
         i32 perr = 0;
-        Str dest = physpath(sh, &scratch, t, &perr);
+        Str dest = physpath<W_CDPATH>(sh, &scratch, t, &perr);
         ok = setcwd(sh, scratch, dest.data ? dest : t, old);
     } else {
         ok  = setvar(sh, scratch, "OLDPWD", old);
@@ -2718,7 +2720,7 @@ static b32 dotdotok(Shell *sh, Arena scratch, Str path, i32 *err)
         if (span(path.data+i, path.data+e) == "..") {
             Str head = canonpath(&scratch, takehead(path, i));
             if (head!="/" && head!="//") {
-                Stat st = pathstat(sh, scratch, head, 1);
+                Stat st = pathstat(sh, scratch, head, 1|W_CDPATH);
                 if (st.err || st.type!=FT_DIR) {
                     *err = st.err ? st.err : E_NOTDIR;
                     return 0;
@@ -2764,7 +2766,7 @@ static i32 cdtry(Shell *sh, Arena scratch, Str dir, b32 physical,
                 if (msys) cand = msysdir(sh, &scratch, cand);
                 Str abs = isabsolute(sh, cand) || native ? cand : joinpath(&scratch, base, cand);
                 Str full = cdcanon(sh, &scratch, abs);
-                Stat st = pathstat(sh, scratch, full, 1);
+                Stat st = pathstat(sh, scratch, full, 1|W_CDPATH);
                 if (!st.err && st.type==FT_DIR) {
                     target = abs;
                     printdir = viacdpath = 1;
@@ -2786,7 +2788,7 @@ static i32 cdtry(Shell *sh, Arena scratch, Str dir, b32 physical,
         return -1;
     }
     Str  logical = cdcanon(sh, &scratch, target);
-    Stat st      = pathstat(sh, scratch, physical ? target : logical, 1);
+    Stat st      = pathstat(sh, scratch, physical ? target : logical, 1|W_CHDIR);
     i32  dderr   = 0;
     if (!st.err && posix && !physical && !dotdotok(sh, scratch, target, &dderr)) {
         st.err = dderr;
@@ -2801,7 +2803,7 @@ static i32 cdtry(Shell *sh, Arena scratch, Str dir, b32 physical,
         // Through its links, as bash; where they cannot be followed it
         // takes getcwd's name once there
         i32 perr = 0;
-        Str phys = physpath(sh, &scratch, target, &perr);
+        Str phys = physpath<W_CDPATH>(sh, &scratch, target, &perr);
         if (!phys.data) {
             phys = os_getcwd(sh->os, &scratch, target, &perr);
             if (!phys.data) getcwderror(sh, scratch, "cd", perr);
@@ -2841,6 +2843,7 @@ static i32 spelldist(Str name, Str typed)
 // A path with each component replaced by the closest name in its
 // directory (spelldist below 3, a later entry winning a tie, as in
 // bash's readdir loop), keeping the slashes; null if one has none.
+template<i32 why>
 static Str spellpath(Shell *sh, Arena *a, Str path)
 {
     Str out = {};
@@ -2855,7 +2858,7 @@ static Str spellpath(Shell *sh, Arena *a, Str path)
         Str dir  = out.len ? out : Str(".");
         if (dir[0] == '~') dir = tildefilename(sh, a, dir);
         i32     derr = 0;
-        Dirent *list = pathlist(sh, a, dir, &derr);
+        Dirent *list = pathlist<why>(sh, a, dir, &derr);
         if (derr) return {};
         b32 dot = 0, dotdot = 0;
         for (Dirent *d = list; d; d = d->next) {
@@ -3173,7 +3176,7 @@ static i32 b_pwd(Shell *sh, Str *args, iz nargs, Arena scratch)
             wd = ".";  // as bash names it (cdlost), -P too
         } else if (!again && phys) {
             i32 err = 0;
-            Str p   = physpath(sh, &scratch, wd, &err);
+            Str p   = physpath<0>(sh, &scratch, wd, &err);
             wd    = p.data ? p : wd;
             again = !p.data;
         }
@@ -3225,7 +3228,7 @@ static i32 b_cygpath(Shell *sh, Str *args, iz nargs, Arena scratch)
     Str in = {};
     if (o.file.data) {
         i32 err = 0;
-        in = readwholefile(sh, &scratch, o.file=="-" ? Str("/dev/stdin") : o.file, &err);
+        in = readwholefile<W_BUILTIN>(sh, &scratch, o.file=="-" ? Str("/dev/stdin") : o.file, &err);
         if (err) {
             flushbout(sh);
             Str msg = concat3(&scratch, o.file, ": ", errtext(err));
@@ -4475,7 +4478,7 @@ static i32 b_exec(Shell *sh, Str *args, iz nargs, Arena scratch)
     b32 jobctl  = sh->jobctl;  // job control comes back if the exec fails
     b32 ttydflt = 0;
     if (!haspath(sh, name) && !(found = pathlookup(sh, &scratch, name)).data) {
-        Stat st = pathstat(sh, scratch, name, 1);
+        Stat st = pathstat(sh, scratch, name, 1|W_COMMAND);
         if (!st.err && st.type==FT_DIR) {
             Str msg = concat(&scratch, name, ": cannot execute: Is a directory");
             builtinerror(sh, scratch, "exec", msg);
@@ -4503,7 +4506,7 @@ static i32 b_exec(Shell *sh, Str *args, iz nargs, Arena scratch)
         // As bash, but not in a ( )'s child, which counts as a level
         if (!clear && !sh->inplace.paren) env = lowershlvl(sh, &scratch, env, 0);
         Str  full = absolute(sh, &scratch, found);
-        Stat st   = pathstat(sh, scratch, found, 1);
+        Stat st   = pathstat(sh, scratch, found, 1|W_COMMAND);
         failed = !canexec(sh, st);
         if (!st.err && st.type==FT_DIR) {
             // bash names the directory in full here
@@ -5259,7 +5262,7 @@ static i32 b_hash(Shell *sh, Str *args, iz nargs, Arena scratch)
         Str name = args[i];
         if (!show && find(name, "/")>=0) continue;  // as bash: never hashed
         if (path.data) {
-            Stat st = pathstat(sh, scratch, path, 1);
+            Stat st = pathstat(sh, scratch, path, 1|W_COMMAND);
             if (!st.err && st.type==FT_DIR) {
                 Str msg = concat3(&scratch, path, ": ", errtext(E_ISDIR));
                 builtinerror(sh, scratch, "hash", msg);

@@ -250,7 +250,7 @@ static b32 compcmdpos(Shell *sh, Comp *c, b32 ps1, b32 *invalid)
 
 static b32 compexists(Shell *sh, Arena a, Str path)
 {
-    return !pathstat(sh, a, path, 0).err;
+    return !pathstat(sh, a, path, 0|W_COMPLETE).err;
 }
 
 // bash_check_expchar: the character that subjects s to expansion ($
@@ -321,7 +321,7 @@ static Str compcanon(Shell *sh, Arena *a, Str dir, b32 *changed)
         abs = joinpath(a, pwd.set && pwd.value.len ? pwd.value : sh->wd, dir);
     }
     Str  can = cdcanon(sh, a, abs);
-    Stat st  = pathstat(sh, *a, can, 1);
+    Stat st  = pathstat(sh, *a, can, 1|W_COMPLETE);
     if (st.err || st.type!=FT_DIR) return dir;
     if (abs[abs.len-1]=='/' && can.len && can[can.len-1]!='/') can = concat(a, can, "/");
     *changed = can != abs;
@@ -410,7 +410,7 @@ static Slice<Str> compfiles(Editor *ed, Shell *sh, Comp *c, Str w, i32 keep)
         Got pwd = getvar(sh, a, "PWD");
         Str abs = isabsolute(sh, odir) ? odir
                 : joinpath(a, pwd.set ? pwd.value : sh->wd, odir);
-        Str fix = spellpath(sh, a, abs);
+        Str fix = spellpath<W_COMPLETE>(sh, a, abs);
         if (fix.data) {
             fix  = cdcanon(sh, a, fix);
             fix  = concat(a, fix, fix.len && fix[fix.len-1]=='/' ? Str("") : Str("/"));
@@ -422,7 +422,7 @@ static Slice<Str> compfiles(Editor *ed, Shell *sh, Comp *c, Str w, i32 keep)
     c->files = 1;
 
     i32     err  = 0;
-    Dirent *list = pathlist(sh, a, odir, &err);
+    Dirent *list = pathlist<W_COMPLETE>(sh, a, odir, &err);
     b32 dot = 0, dotdot = 0;
     for (Dirent *d = list; d; d = d->next) {
         dot    |= d->name == ".";
@@ -444,7 +444,7 @@ static Slice<Str> compfiles(Editor *ed, Shell *sh, Comp *c, Str w, i32 keep)
         Str r = concat(a, udir, n);
         if (keep == 2) {
             Str  p  = joinpath(a, odir, n);
-            Stat st = pathstat(sh, *a, p, 1);
+            Stat st = pathstat(sh, *a, p, 1|W_COMPLETE);
             if (st.err || (st.type!=FT_DIR && !canexec(sh, st))) continue;
         }
         m = compadd(c, m, r);
@@ -465,7 +465,7 @@ static Str compexe(Shell *sh, Arena a, Str path, Str n)
     Str bare = takehead(path, path.len-4);
     // The name exactly, without msys's implied .exe
     Str full = absolute(sh, &a, bare);
-    if (os_stat(sh->os, a, full, 0).err) n.len -= 4;
+    if (os_stat(sh->os, a, full, 0|W_COMPLETE).err) n.len -= 4;
     return n;
 }
 
@@ -541,7 +541,7 @@ static Slice<Str> compcommands(Editor *ed, Shell *sh, Comp *c, Str w)
         if (startswith(t[i], w)) m = compadd(c, m, t[i]);
     }
     if (w.len && w[0]!='~') {
-        Stat st = pathstat(sh, *a, w, 1);
+        Stat st = pathstat(sh, *a, w, 1|W_COMPLETE);
         if (!st.err && st.type==FT_DIR) m = compadd(c, m, w);
     }
     Str path = getvar(sh, a, "PATH").value;
@@ -553,11 +553,11 @@ static Slice<Str> compcommands(Editor *ed, Shell *sh, Comp *c, Str w)
         if (dir == ".") c->dotinpath = 1;
         if (dir[0] == '~') dir = tildefilename(sh, a, dir);
         i32 err = 0;
-        for (Dirent *e = pathlist(sh, a, dir, &err); e; e = e->next) {
+        for (Dirent *e = pathlist<W_COMPLETE>(sh, a, dir, &err); e; e = e->next) {
             if (e->type == FT_DIR) continue;
             if (!compeq(ed, e->name, w, w.len)) continue;
             Str path = joinpath(a, dir, e->name);
-            Stat st = pathstat(sh, *a, path, 1);
+            Stat st = pathstat(sh, *a, path, 1|W_COMPLETE);
             if (st.err || st.type==FT_DIR || !canexec(sh, st)) continue;
             Str path2 = joinpath(a, dir, e->name);
             m = compadd(c, m, compexe(sh, *a, path2, e->name));
@@ -585,7 +585,7 @@ static Slice<Str> compvariables(Shell *sh, Comp *c, Str w)
     }
     if (m.len == 1) {
         Str  v  = compexpdir(sh, a, m[0]);
-        Stat st = pathstat(sh, *a, v, 1);
+        Stat st = pathstat(sh, *a, v, 1|W_COMPLETE);
         if (!st.err && st.type==FT_DIR) c->append = '/';
     }
     return m;
@@ -751,7 +751,7 @@ static Slice<Str> compgenerate(Editor *ed, Shell *sh, Comp *c, i32 gen)
             for (iz i = 0; i < m.len; i++) m[i] = concat(c->a, "`", m[i]);
             c->files    = 0;
             c->noquote  = 1;
-            c->noappend = !(m.len==1 && t.files && pathstat(sh, *c->a, cuthead(m[0], 1), 1).type==FT_DIR);
+            c->noappend = !(m.len==1 && t.files && pathstat(sh, *c->a, cuthead(m[0], 1), 1|W_COMPLETE).type==FT_DIR);
             if (!c->noappend) c->append = '/';
             return m;
         }
@@ -782,7 +782,7 @@ static Slice<Str> compgenerate(Editor *ed, Shell *sh, Comp *c, i32 gen)
         } else {
             Slice<Str> m = compcommands(ed, sh, c, w);
             if (m.len == 1 && !compin(m[0], '/') && m[0][0]!='~' && !c->dotinpath) {
-                Stat st = pathstat(sh, *c->a, m[0], 1);
+                Stat st = pathstat(sh, *c->a, m[0], 1|W_COMPLETE);
                 if (!st.err && st.type==FT_DIR) {
                     c->noappend = 1;
                     c->files    = 0;
@@ -818,7 +818,7 @@ static Str comppath(Shell *sh, Comp *c, Str m)
 {
     Arena *a = c->a;
     if (c->cmdstat && !compin(m, '/')) {
-        Str p = pathsearch(sh, a, getvar(sh, a, "PATH").value, m);
+        Str p = pathsearch<W_COMPLETE>(sh, a, getvar(sh, a, "PATH").value, m);
         if (p.len) return p;
     }
     if (c->udir.len && startswith(m, c->udir)) {
@@ -830,7 +830,7 @@ static Str comppath(Shell *sh, Comp *c, Str m)
 
 static Stat compstat(Shell *sh, Comp *c, Str m, b32 follow)
 {
-    return pathstat(sh, *c->a, comppath(sh, c, m), follow);
+    return pathstat(sh, *c->a, comppath(sh, c, m), follow|W_COMPLETE);
 }
 
 static void compfilter(Shell *sh, Comp *c)

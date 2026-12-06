@@ -408,23 +408,25 @@ static b32 owned(Lib *l, uz h)
 // The access hook (libhooks.cpp), asked of a file the script names
 // before the platform's call, but not of the shell's own (OF_OWN,
 // ST_OWN). Never inside the spawn window: the host's lock is held.
-static i32 askhost(Lib *, Arena, i32 op, i32 flags, Str path);
+static i32 askhost(Lib *, Arena, i32 op, i32 flags, Str path, i32 why);
+static i32 markof(i32 bits);
 static i32 askspawn(Lib *, Arena *, Spawn *, i64 trace, Slice<Str> *wrap);
 
-static i32 askwin(Os *os, Arena scratch, i32 op, i32 flags, Str path)
+static i32 askwin(Os *os, Arena scratch, i32 op, i32 flags, Str path, i32 why)
 {
     Lib *l = (Lib *)os;
     assert(!l->spawning);
-    return askhost(l, scratch, op, flags, path);
+    return askhost(l, scratch, op, flags, path, why);
 }
 
 static Opened libopen(Os *os, Arena scratch, Str path, i32 flags, i32 mode)
 {
     if (!(flags & OF_OWN)) {
-        i32 err = askwin(os, scratch, UB_OPEN, flags&~(OF_OWN|OF_EXACT), path);
+        i32 hf  = flags & ~(OF_OWN|OF_EXACT|W_MASK);
+        i32 err = askwin(os, scratch, UB_OPEN, hf, path, markof(flags));
         if (err) return {BADHANDLE, err};
     }
-    return plt_open(os, scratch, path, flags&~OF_OWN, mode);
+    return plt_open(os, scratch, path, flags&~(OF_OWN|W_MASK), mode);
 }
 
 static Opened libtempfile(Os *os, Arena scratch)
@@ -439,17 +441,18 @@ static Opened libtempfile(Os *os, Arena scratch)
         }
         if (dir.len>3 && dir.data[dir.len-1]=='/') dir.len--;
         i32 flags = UB_READ|UB_WRITE|UB_CREATE|UB_EXCL;
-        i32 err   = askwin(os, scratch, UB_TEMPFILE, flags, dir);
+        i32 err   = askwin(os, scratch, UB_TEMPFILE, flags, dir, UB_WHY_HEREDOC);
         if (err) return {BADHANDLE, err};
     }
     return plt_tempfile(os, scratch);
 }
 
-// A file made for a program to read by name (/dev/fd in msys mode)
+// A file made for a program to read by name (/dev/fd in msys mode, as
+// a process substitution's)
 static NamedTemp libnamedtemp(Os *os, Arena *a, Str dir)
 {
     i32 flags = UB_READ|UB_WRITE|UB_CREATE|UB_EXCL;
-    i32 err   = askwin(os, *a, UB_TEMPFILE, flags, dir);
+    i32 err   = askwin(os, *a, UB_TEMPFILE, flags, dir, UB_WHY_REDIRECT);
     if (err) {
         NamedTemp r = {};
         r.h   = BADHANDLE;
@@ -459,19 +462,23 @@ static NamedTemp libnamedtemp(Os *os, Arena *a, Str dir)
     return plt_namedtemp(os, a, dir);
 }
 
-// A rename is asked as an open of its target that replaces it
+// A rename is asked as an open of its target that replaces it. Only
+// the history file is renamed (histreplace).
 static i32 librename(Os *os, Arena scratch, Str from, Str to)
 {
-    i32 err = askwin(os, scratch, UB_OPEN, UB_WRITE|UB_CREATE|UB_TRUNC, to);
+    i32 flags = UB_WRITE|UB_CREATE|UB_TRUNC;
+    i32 err   = askwin(os, scratch, UB_OPEN, flags, to, UB_WHY_HISTORY);
     return err ? err : plt_rename(os, scratch, from, to);
 }
 
 static Stat libstat(Os *os, Arena scratch, Str path, b32 follow)
 {
     b32 own = follow & ST_OWN;
+    i32 why = markof(follow);
     follow &= ~ST_OWN;
+    follow &= ~W_MASK;
     if (!own) {
-        i32 err = askwin(os, scratch, UB_STAT, follow ? 0 : UB_NOFOLLOW, path);
+        i32 err = askwin(os, scratch, UB_STAT, follow ? 0 : UB_NOFOLLOW, path, why);
         if (err) {
             Stat s = {};
             s.err = err;
@@ -481,9 +488,11 @@ static Stat libstat(Os *os, Arena scratch, Str path, b32 follow)
     return plt_stat(os, scratch, path, follow);
 }
 
+// *err holds the mark (pathlist)
 static Dirent *liblist(Os *os, Arena *a, Str dir, i32 *err)
 {
-    *err = askwin(os, *a, UB_LIST, UB_READ, dir);
+    i32 why = markof(*err);
+    *err = askwin(os, *a, UB_LIST, UB_READ, dir, why);
     return *err ? 0 : plt_list(os, a, dir, err);
 }
 

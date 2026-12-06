@@ -551,7 +551,7 @@ static void histload(Shell *sh)
     histdefault(sh, a, "HISTFILESIZE", hs.set ? clone(&a, hs.value) : Str{});
     histfilesize(sh);
     Str file = getplain(sh, &a, "HISTFILE").value;
-    if (file.len && !pathstat(sh, a, file, 1).err) {
+    if (file.len && !pathstat(sh, a, file, 1|W_HISTORY).err) {
         if (!histread(sh, file, 0, a)) sh->hist.infile = sh->hist.readlines;
     }
     sh->capdepth = depth - 1;
@@ -1608,12 +1608,12 @@ static b32 writestamps(Shell *sh)
 static i32 histread(Shell *sh, Str file, i64 from, Arena scratch)
 {
     Hist *h  = &sh->hist;
-    Stat  st = pathstat(sh, scratch, file, 1);
+    Stat  st = pathstat(sh, scratch, file, 1|W_HISTORY);
     if (st.type!=FT_FILE && !st.err) return E_INVAL;  // count kept
     h->readlines = 0;
     if (st.err) return st.err;
     i32 err = 0;
-    Str buf = readwholefile(sh, &scratch, file, &err);
+    Str buf = readwholefile<W_HISTORY>(sh, &scratch, file, &err);
     if (err) return err;
 
     u8 com = h->comchar;
@@ -1675,14 +1675,14 @@ static i32 histreplace(Shell *sh, Str file, Str data, Arena scratch,
                        b32 cut = 0)
 {
     Str  path = absolute(sh, &scratch, file);
-    Stat st   = os_stat(sh->os, scratch, path, 1);
+    Stat st   = os_stat(sh->os, scratch, path, 1|W_HISTORY);
     Str  dest = path;
     Str  tmp  = path;
     if (cut || (!st.err && st.type==FT_FILE)) {
         Str target = os_readlink(sh->os, &scratch, path);
         if (target.len) {
             dest = absolute(sh, &scratch, target);
-        } else if (target.data || os_stat(sh->os, scratch, path, 0).type!=FT_LINK) {
+        } else if (target.data || os_stat(sh->os, scratch, path, 0|W_HISTORY).type!=FT_LINK) {
             dest = path;
         } else {
             dest = {};  // an unreadable link: through it, in place
@@ -1696,7 +1696,7 @@ static i32 histreplace(Shell *sh, Str file, Str data, Arena scratch,
             tmp = finish(&t);
         }
     }
-    Opened o = os_open(sh->os, scratch, tmp, OF_WRITE|OF_CREATE|OF_TRUNC, 0600);
+    Opened o = os_open(sh->os, scratch, tmp, OF_WRITE|OF_CREATE|OF_TRUNC|W_HISTORY, 0600);
     if (o.err) return o.err;
     b32 ok = !data.len || os_write(sh->os, o.h, data.data, data.len);
     os_close(sh->os, o.h);
@@ -1728,7 +1728,7 @@ static i32 histwrite(Shell *sh, Str file, iz from, b32 append, Arena scratch)
     Str data = finish(&b);
     if (!append) return histreplace(sh, file, data, scratch);
     Str    path = absolute(sh, &scratch, file);
-    Opened o    = os_open(sh->os, scratch, path, OF_WRITE|OF_APPEND, 0600);
+    Opened o    = os_open(sh->os, scratch, path, OF_WRITE|OF_APPEND|W_HISTORY, 0600);
     if (o.err) return o.err;
     b32 ok = !data.len || os_write(sh->os, o.h, data.data, data.len);
     os_close(sh->os, o.h);
@@ -1739,12 +1739,12 @@ static i32 histwrite(Shell *sh, Str file, iz from, b32 append, Arena scratch)
 // its entry: readline's history_truncate_file.
 static void histtruncate(Shell *sh, Str file, i64 n, Arena scratch)
 {
-    Stat st = pathstat(sh, scratch, file, 1);
+    Stat st = pathstat(sh, scratch, file, 1|W_HISTORY);
     if (st.err || st.type!=FT_FILE) return;
     Str keep = {};
     if (n) {
         i32 err = 0;
-        Str buf = readwholefile(sh, &scratch, file, &err);
+        Str buf = readwholefile<W_HISTORY>(sh, &scratch, file, &err);
         if (err || !buf.len) return;
         u8  com   = sh->hist.comchar;
         b32 ts    = writestamps(sh);
@@ -1784,9 +1784,9 @@ static void histfilesize(Shell *sh)
 // Create a missing file, empty. An error, or 0.
 static i32 histcreate(Shell *sh, Str file, Arena scratch)
 {
-    if (!pathstat(sh, scratch, file, 1).err) return 0;
+    if (!pathstat(sh, scratch, file, 1|W_HISTORY).err) return 0;
     Str    path = absolute(sh, &scratch, file);
-    Opened o    = os_open(sh->os, scratch, path, OF_WRITE|OF_CREATE, 0600);
+    Opened o    = os_open(sh->os, scratch, path, OF_WRITE|OF_CREATE|W_HISTORY, 0600);
     if (o.err) return o.err;
     os_close(sh->os, o.h);
     return 0;
@@ -2004,7 +2004,7 @@ static Opened fctemp(Shell *sh, Arena *a, Str *name)
         *name = finish(&b);
         Arena t = *a;
         Str full = absolute(sh, &t, *name);
-        o = os_open(sh->os, t, full, OF_WRITE|OF_CREATE|OF_EXCL, 0600);
+        o = os_open(sh->os, t, full, OF_WRITE|OF_CREATE|OF_EXCL|W_HISTORY, 0600);
         if (o.err != E_EXIST) break;
     }
     return o;

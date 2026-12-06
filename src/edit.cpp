@@ -3696,7 +3696,7 @@ static void edspellword(Editor *ed, Shell *sh, i32 count)
         if (wbeg >= wend) break;
         Arena a     = *scratchat(sh, sh->capdepth+1);
         Str   text  = clone(&a, span(ed->line.data+wbeg, ed->line.data+wend));
-        Str   fixed = spellpath(sh, &a, text);
+        Str   fixed = spellpath<W_COMPLETE>(sh, &a, text);
         if (fixed.data) {
             edrecord(ed, U_BEGIN, 0, 0);
             eddelete(ed, wbeg, wend);

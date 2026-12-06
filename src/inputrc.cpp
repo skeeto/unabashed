@@ -1128,7 +1128,7 @@ static i32 b_bind(Shell *sh, Str *args, iz nargs, Arena scratch)
     if (flags & F_VV) bprint(sh, bindvariables(ed, 0, a));
     if (hasf) {
         i32 err = 0;
-        readwholefile(sh, a, tildefilename(sh, a, file), &err);
+        readwholefile<W_BUILTIN>(sh, a, tildefilename(sh, a, file), &err);
         if (err) {
             builtinerror(sh, scratch, "bind", concat3(a, file, ": cannot read: ", errtext(err)));
             status = 1;

@@ -122,7 +122,7 @@ static i32 testdir(Glob *g, Str path, i32 type, b32 nofollow)
     if (type==FT_LINK && nofollow) return -2;
     if (type!=FT_NONE && type!=FT_LINK) return -1;
     Arena scratch = *g->a;
-    Stat  st = pathstat(g->sh, scratch, path, !nofollow);
+    Stat  st = pathstat(g->sh, scratch, path, (!nofollow)|W_GLOB);
     if (st.err) return -1;
     return st.type==FT_DIR ? 0 : st.type==FT_LINK ? -2 : -1;
 }
@@ -168,10 +168,13 @@ static Dirent *proclist(Shell *sh, Arena *a, PathRes r)
 // Cygwin's readdir, a directory also lists the mount points in it, the
 // root also dev and proc, /dev holds the devices the shell emulates and
 // /proc what proclist has.
+// why: its purpose, a mark (W_*).
+template<i32 why>
 static Dirent *pathlist(Shell *sh, Arena *a, Str dir, i32 *err)
 {
     if constexpr (LIBMODE) lib_step();  // a long walk ends
     if (sh->pathmode != PM_MSYS) {
+        if constexpr (LIBMODE) *err = why;  // liblist takes it
         return os_list(sh->os, a, absolute(sh, a, dir), err);
     }
     // Not a scratch copy of *a: the entries go there while these paths
@@ -182,6 +185,7 @@ static Dirent *pathlist(Shell *sh, Arena *a, Str dir, i32 *err)
     Dirent *list = 0;
     *err = E_NOENT;
     if (r.ok && r.kind==PK_FILE) {
+        if constexpr (LIBMODE) *err = why;
         list = os_list(sh->os, a, r.native, err);
     } else if (r.ok && r.kind==PK_DEV && !r.sub.len) {
         static Str devs[] = {
@@ -240,7 +244,7 @@ static GlobDir *listdir(Glob *g, Str dir)
     d->key  = key;
     d->err  = E_NOENT;
     if (dir.len) {
-        d->list = pathlist(g->sh, g->a, dir, &d->err);
+        d->list = pathlist<W_GLOB>(g->sh, g->a, dir, &d->err);
     }
     *m = d;
     return d;
@@ -281,7 +285,7 @@ static GlobRes globvector(Glob *g, Str pat, Str dir, i32 dtype, i32 flags)
         Str   name = unquoteglob(a, pat);
         Arena scratch = *a;
         Str   path = concat3(&scratch, dir, "/", name);
-        Stat  st   = pathstat(g->sh, scratch, path, 0);
+        Stat  st   = pathstat(g->sh, scratch, path, 0|W_GLOB);
         if (!st.err) {
             r.v = push(a, r.v, GlobName{name, st.type});
         }
@@ -652,7 +656,7 @@ static void sortglob(Shell *sh, Arena scratch, Slice<Str> m)
             k[i].key = v;
         } else if (how != GS_NAME && how != GS_NONE) {
             Arena t  = scratch;
-            Stat  st = pathstat(sh, t, m[i], 1);
+            Stat  st = pathstat(sh, t, m[i], 1|W_GLOB);
             i64   v  = -1;
             if (!st.err) {
                 switch (how) {

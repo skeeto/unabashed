@@ -550,7 +550,8 @@ word on the next run too.
   its end.
 
 **`access`** is asked of each file the script names, before the
-platform's call, with `ub_access`: an op, flags, and the path.
+platform's call, with `ub_access`: an op, flags, the path, and what it
+is for (`why`, from 0.10.0).
 - **Asked:** redirections and `$(<f)`, `source`, `test`, `cd`, globs,
   PATH and hash lookups, a script without `#!` as it is read, the
   history file, and a here-document's anonymous file (`UB_TEMPFILE`,
@@ -569,6 +570,36 @@ platform's call, with `ub_access`: an op, flags, and the path.
   `//./NUL`; virtual paths (/proc, /dev/clipboard) are never asked;
   nothing reads a link; and the file msys mode makes for a program to
   read a procsub by name is asked as `UB_TEMPFILE`, in its directory.
+- **What for:** `why & 0xff` names the purpose, so that a host can
+  hold `cd` to a read policy without breaking command lookup:
+  - REDIRECT: redirections, `exec N<`, `$(<f)`, set -C's stat, and
+    the file msys mode makes for a procsub (Windows);
+  - SOURCE: `source` and `.`, their PATH search included;
+  - SCRIPT: `bash FILE` (its PATH search too), and a program without
+    `#!` as the shell reads it;
+  - COMMAND: PATH and hash lookups, `type`, `command`, `exec`, `hash`,
+    a `#!` interpreter's search, and the stats that explain a failed
+    start;
+  - CHDIR: the stat `cd`, `pushd` or `popd` decides on (and its retry
+    from the directory itself), never a probe;
+  - CDPATH: cd's probes: CDPATH's candidates, the `..` checks, `-P`'s
+    walk, `cdspell` and native mode's case lookup;
+  - TEST: `test`, `[` and `[[ ]]`. `-r`, `-w` and `-x` are asked with
+    UB_READ, UB_WRITE or UB_EXEC on POSIX, then answered by the system
+    (faccessat), and as a plain stat on Windows, from its mode bits;
+  - GLOB: pathname expansion, `compgen -G`, and completion's patterns;
+  - COMPLETE: completion's own lookups;
+  - HISTORY: the history file and its replacement, fc's file;
+  - HEREDOC: a here-document's anonymous file;
+  - BUILTIN: `bind -f`, `cygpath -f`;
+  - OTHER: anything else: `pwd -P`'s walk, and every READLINK.
+
+  The core marks each call (`W_*`, src/api.cpp) in bits the library
+  strips from os_open's flags and os_stat's follow, and in *err before
+  os_list, so no state outlives the call. `UB_STARTUP` is or'd in while
+  the startup or logout files run (profile, bashrc, BASH_ENV, ENV,
+  bash_logout): a background job they start is marked only until they
+  finish.
 - **A refusal** fails the access as its error would, so a script sees
   what bash shows for that error: `f: Permission denied` and status 1
   for a redirection, no match for a glob, false for `test`, `command not
@@ -820,7 +851,10 @@ The cases cover:
   from the state the exit hook was given, refusals by rule, and
   programs wrapped in `ubhost --wrap`, and each command traced (with
   `$$` fixed, so that a subshell's shows), in a directory of files
-  made for the cases ($T);
+  made for the cases ($T). The access log's lines read `WHY OP flags
+  path` ("+S" after WHY for the startup files), and a case per purpose
+  checks its mark, among them a host holding `cd` from a directory on
+  PATH, whose program still runs;
 - leftovers and shutdown;
 - children's signal state;
 - concurrency (8 threads, 4 on 32-bit Windows);

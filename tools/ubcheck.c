@@ -422,27 +422,35 @@ typedef struct Case {
 
 static int extraflags;  // or'd into every case's ub_config.flags
 
-// An access as a log line, "OP flags path", T and TMPDIR shown as $T and
-// $TMP; refused if the case's rule says so
+// An access as a log line, "WHY OP flags path", with "+S" after WHY
+// for one the startup files make, T and TMPDIR shown as $T and $TMP;
+// refused if the case's rule says so
 static int onaccess(void *user, ub_access const *a, char const **reason)
 {
     (void)user;
     static char const *const ops[] = {"?", "OPEN", "STAT", "READLINK", "LIST", "TEMPFILE"};
-    char const *op = a->op>0 && a->op<6 ? ops[a->op] : "?";
-    char fl[8], *p = fl;
-    for (int i = 0; i < 7; i++) {
-        if (a->flags & 1<<i) *p++ = "rwctaxn"[i];
+    static char const *const whys[] = {
+        "OTHER", "REDIRECT", "SOURCE", "SCRIPT", "COMMAND", "CHDIR", "CDPATH",
+        "TEST", "GLOB", "COMPLETE", "HISTORY", "HEREDOC", "BUILTIN", "CONFIG",
+    };
+    char const *op  = a->op>0 && a->op<6 ? ops[a->op] : "?";
+    int         w   = a->why & 0xff;
+    char const *why = w < (int)(sizeof(whys)/sizeof(*whys)) ? whys[w] : "?";
+    char const *s   = a->why & UB_STARTUP ? "+S" : "";
+    char fl[9], *p = fl;
+    for (int i = 0; i < 8; i++) {
+        if (a->flags & 1<<i) *p++ = "rwctaxne"[i];
     }
     if (p == fl) *p++ = '-';
     *p = 0;
     static char line[8192];  // not on the run's stack
     size_t tlen = strlen(tdir), mlen = strlen(tmpdir);
     if (!strncmp(a->path, tdir, tlen)) {
-        snprintf(line, sizeof(line), "%s %s $T%s\n", op, fl, a->path+tlen);
+        snprintf(line, sizeof(line), "%s%s %s %s $T%s\n", why, s, op, fl, a->path+tlen);
     } else if (!strncmp(a->path, tmpdir, mlen)) {
-        snprintf(line, sizeof(line), "%s %s $TMP%s\n", op, fl, a->path+mlen);
+        snprintf(line, sizeof(line), "%s%s %s %s $TMP%s\n", why, s, op, fl, a->path+mlen);
     } else {
-        snprintf(line, sizeof(line), "%s %s %s\n", op, fl, a->path);
+        snprintf(line, sizeof(line), "%s%s %s %s %s\n", why, s, op, fl, a->path);
     }
     logf_("%s", line);
     Case const *c = curcase;
@@ -2215,7 +2223,8 @@ static int check(char *argv0, int quick)
         {"f", "data\n"}, {"s", "echo sourced\n"}, {"ns", "echo ns\n"},
         {"sh1", "#!/bin/sh\necho sh1\n"}, {"bi", "#!/nonexistent/interp\n"},
         // the startup file of baseenv's cases
-        {"benv", "export UBX_PROF=p; UBX_CHG=prof; [ -z \"$UBX_QUIT\" ] || exit 7\n"},
+        {"benv", "export UBX_PROF=p; UBX_CHG=prof; [ -z \"$UBX_QUIT\" ] || exit 7\n"
+                 "test -e /\n"},
     };
     for (int i = 0; i < (int)(sizeof(tfiles)/sizeof(*tfiles)); i++) {
         snprintf(tpath, sizeof(tpath), "%s/%s", tdir, tfiles[i][0]);
@@ -2447,6 +2456,45 @@ static int check(char *argv0, int quick)
          .nolog = "passwd"},
         {"access: not zoneinfo", "TZ=Europe/Paris printf '%(%H)T\\n' 0", 0,
          .hooks = H_ACCESS, .nolog = "zoneinfo"},
+        {"why: redirection", "echo a > $T/w; x=$(<$T/f)", 0, .hooks = H_ACCESS,
+         .log = "REDIRECT OPEN wct $T/w\n", .log2 = "REDIRECT OPEN r $T/f\n"},
+        {"why: noclobber", "set -C; echo a >$T/f", 1, .hooks = H_ACCESS,
+         .log = "REDIRECT STAT - $T/f\n"},
+        {"why: source", "cd $T; source ./s", 0, "sourced", .hooks = H_ACCESS,
+         .log = "SOURCE OPEN r $T/./s\n", .log2 = "SOURCE STAT - $T/./s\n"},
+        {"why: script", "$T/ns", 0, "ns", .hooks = H_ACCESS,
+         .log = "SCRIPT OPEN r $T/ns\n"},
+        {"why: command", "type -P sh >/dev/null; sh -c :", 0, .hooks = H_ACCESS,
+         .log = "COMMAND STAT - /", .nolog = "OTHER"},
+        {"why: cd", "cd $T/d", 0, .hooks = H_ACCESS, .log = "CHDIR STAT - $T/d\n"},
+        {"why: CDPATH", "CDPATH=$T; cd d >/dev/null", 0, .hooks = H_ACCESS,
+         .log = "CDPATH STAT - $T/d\n", .log2 = "CHDIR STAT - $T/d\n"},
+        {"why: cd -P", "cd -P $T/d", 0, .hooks = H_ACCESS, .log = "CDPATH STAT n ", .log2 = "OTHER READLINK n "},
+        {"why: pwd -P", "cd $T/d; pwd -P >/dev/null", 0, .hooks = H_ACCESS,
+         .log = "OTHER STAT n ", .nolog = "CDPATH"},
+        {"why: test", "test -e $T/f; test -r $T/f; [ -w $T/f ]; [[ -x $T/f ]]", 0,
+         .hooks = H_ACCESS, .log = "TEST STAT - $T/f\n", .log2 = "TEST STAT w $T/f\n"},
+        {"why: test -r, -x", "test -r $T/f; [[ -x $T/d ]]", 0, .hooks = H_ACCESS,
+         .log = "TEST STAT r $T/f\n", .log2 = "TEST STAT e $T/d\n"},
+        {"why: a marked nofollow stat", "ln -s nowhere $T/dl; [[ -L $T/dl ]] && echo link;"
+         " rm $T/dl", 0, "link", .hooks = H_ACCESS, .log = "TEST STAT n $T/dl\n"},
+        {"why: glob", "cd $T; echo * >/dev/null; echo d/* >/dev/null", 0, .hooks = H_ACCESS,
+         .log = "GLOB LIST r $T/", .log2 = "GLOB LIST r $T/d/\n"},
+        {"why: compgen", "compgen -f $T/ >/dev/null; compgen -G \"$T/*\" >/dev/null", 0,
+         .hooks = H_ACCESS, .log = "COMPLETE LIST r $T", .log2 = "GLOB LIST r $T"},
+        {"why: here-document", "x=$(printf %070000d 0); cat <<E | wc -c\n$x\nE", 0,
+         "70001", .hooks = H_ACCESS, .log = "HEREDOC TEMPFILE rwcx $TMP"},
+        {"why: history", "set -o history; echo x; history -w $T/h; rm $T/h", 0, "x",
+         .hooks = H_ACCESS, .log = "HISTORY OPEN wct $T/h"},
+        {"why: bind -f", "bind -f $T/f 2>/dev/null", 0, .hooks = H_ACCESS,
+         .log = "BUILTIN OPEN r $T/f\n"},
+        {"why: startup files", "test -e /usr", 0, .hooks = H_ACCESS, .baseenv = 1,
+         .log = "TEST+S STAT - /\n", .log2 = "TEST STAT - /usr\n"},
+        // A host holding cd to its rules, not PATH's: the program in a
+        // directory it keeps cd from still runs
+        {"why: cd held, PATH not", "printf '#!/bin/sh\\necho ran\\n' >$T/d/p; chmod +x $T/d/p;"
+         " PATH=$T/d:$PATH; x=$(p); cd $T/d; echo \"s=$? $x\"; rm $T/d/p", 0, "d: held\ns=1 ran",
+         .hooks = H_ACCESS, .deny = "CHDIR STAT - $T/d\n", .reason = "held"},
         {"deny: redirection", "echo a > $T/w; echo s=$?", 0, "w: no way\ns=1",
          .hooks = H_ACCESS, .deny = "OPEN wct $T/w", .reason = "no way"},
         {"deny: unknown value", "echo a > $T/w", 1, "w: Permission denied",

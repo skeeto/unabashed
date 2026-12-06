@@ -42,6 +42,7 @@ struct LibHooks {
     TraceRec *freetrace;
     i64       lasttrace;  // the last id given
     char const **envbase; // the exports the exit hook's delta is against
+    b32       startup;    // the startup or logout files run (lib_startup)
 };
 
 static void hooksetup(Lib *l)
@@ -216,13 +217,27 @@ static i32 lib_hosterrno(i32 err)
 
 // Ask the access hook, if any, of a file the script names: 0 to go on,
 // or the error to fail with
-static i32 askhost(Lib *l, Arena scratch, i32 op, i32 flags, Str path)
+static_assert(W_REDIRECT>>W_SHIFT==UB_WHY_REDIRECT && W_CONFIG>>W_SHIFT==UB_WHY_CONFIG);
+
+// The purpose a mark (W_*) in flags or follow carries, as ub_access.why
+static i32 markof(i32 bits)
+{
+    return (bits & W_MASK) >> W_SHIFT;
+}
+
+static void lib_startup(Os *os, b32 on)
+{
+    ((Lib *)os)->hooks->startup = on;
+}
+
+static i32 askhost(Lib *l, Arena scratch, i32 op, i32 flags, Str path, i32 why)
 {
     if (!l->cfg.access) return 0;
     ub_access q = {};
     q.op    = op;
     q.flags = flags;
     q.path  = hoststr(&scratch, path);
+    q.why   = why | (l->hooks->startup ? UB_STARTUP : 0);
     char const *reason = 0;
     i32 r = l->cfg.access(l->cfg.user, &q, &reason);
     return r ? hosterr(l, hookerr(r), reason, 0) : 0;

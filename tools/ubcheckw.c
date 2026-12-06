@@ -784,19 +784,28 @@ static int onsoftsig(void *user, int64_t pid, int sig)
     return 0;
 }
 
-// An access as a log line, "OP flags path", T and the temporary
-// directory shown as $T and $TMP; refused if the case's rule says so
+// An access as a log line, "WHY OP flags path", with "+S" after WHY
+// for one the startup files make, T and the temporary directory shown
+// as $T and $TMP; refused if the case's rule says so
 static int onaccess(void *user, ub_access const *a, char const **reason)
 {
     (void)user;
     static char const *const ops[] = {"?", "OPEN", "STAT", "READLINK", "LIST", "TEMPFILE"};
+    static char const *const whys[] = {
+        "OTHER", "REDIRECT", "SOURCE", "SCRIPT", "COMMAND", "CHDIR", "CDPATH",
+        "TEST", "GLOB", "COMPLETE", "HISTORY", "HEREDOC", "BUILTIN", "CONFIG",
+    };
     static char linebuf[8192];  // not on the run's stack
     Snap line = {linebuf, 0, sizeof(linebuf)};
+    int  w    = a->why & 0xff;
+    sput(&line, w < (int)(sizeof(whys)/sizeof(*whys)) ? whys[w] : "?");
+    if (a->why & UB_STARTUP) sput(&line, "+S");
+    sput(&line, " ");
     sput(&line, a->op>0 && a->op<6 ? ops[a->op] : "?");
-    char fl[9], *p = fl;
+    char fl[10], *p = fl;
     *p++ = ' ';
-    for (int i = 0; i < 7; i++) {
-        if (a->flags & 1<<i) *p++ = "rwctaxn"[i];
+    for (int i = 0; i < 8; i++) {
+        if (a->flags & 1<<i) *p++ = "rwctaxne"[i];
     }
     if (p == fl+1) *p++ = '-';
     *p++ = ' ';
@@ -1535,6 +1544,30 @@ static int check(int quick)
          .nolog = "OPEN r "},
         {"access: not /dev/null", "sleep 0 & wait", 0, .hooks = H_ACCESS,
          .nolog = "NUL"},
+        {"why: redirection", "echo a > $T/w; x=$(<$T/f)", 0, .hooks = H_ACCESS,
+         .log = "REDIRECT OPEN wct $T/w\n", .log2 = "REDIRECT OPEN r $T/f\n"},
+        {"why: source", "cd $T; source ./s", 0, "sourced", .hooks = H_ACCESS,
+         .log = "SOURCE OPEN r $T/s\n"},
+        {"why: command", "type -P cmd >/dev/null", 0, .hooks = H_ACCESS,
+         .log = "COMMAND STAT - "},
+        {"why: cd", "cd $T/d", 0, .hooks = H_ACCESS, .log = "CHDIR STAT - $T/d\n"},
+        {"why: CDPATH", "CDPATH=$T; cd d >/dev/null", 0, .hooks = H_ACCESS,
+         .log = "CDPATH STAT - $T/d\n", .log2 = "CHDIR STAT - $T/d\n"},
+        {"why: test", "test -e $T/f; [ -w $T/f ]", 0, .hooks = H_ACCESS,
+         .log = "TEST STAT - $T/f\n"},
+        {"why: glob", "cd $T; echo * >/dev/null", 0, .hooks = H_ACCESS,
+         .log = "GLOB LIST r $T"},
+        {"why: here-document", "x=$(printf %070000d 0); cat <<E | wc -c\n$x\nE", 0,
+         "70001", .hooks = H_ACCESS, .log = "HEREDOC TEMPFILE rwcx $TMP"},
+        {"why: history", "set -o history; echo x; history -w $T/h; rm $T/h", 0, "x",
+         .hooks = H_ACCESS, .log = "HISTORY OPEN wct $T/h"},
+        {"why: cygpath -f", "cygpath -f $T/f >/dev/null", 0, .hooks = H_ACCESS,
+         .log = "BUILTIN OPEN r $T/f\n"},
+        // A host holding cd to its rules, not PATH's: the program in a
+        // directory it keeps cd from still runs
+        {"why: cd held, PATH not", "echo 'echo ran' >$T/d/p; PATH=$T/d:$PATH; x=$(p);"
+         " cd $T/d; echo \"s=$? $x\"; rm $T/d/p", 0, "d: held\ns=1 ran",
+         .hooks = H_ACCESS, .deny = "CHDIR STAT - $T/d\n", .reason = "held"},
         {"deny: redirection", "echo a > $T/w; echo s=$?", 0, "w: no way\ns=1",
          .hooks = H_ACCESS, .deny = "OPEN wct $T/w", .reason = "no way"},
         {"deny: ENOENT", "echo a > $T/w", 1, "w: No such file or directory",

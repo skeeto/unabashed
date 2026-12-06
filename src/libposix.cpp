@@ -159,7 +159,8 @@ static __thread Lib *curlib;  // the run on this thread
 // before each platform call, but not of the shell's own (OF_OWN,
 // ST_OWN).
 static void hooksetup(Lib *);
-static i32  askhost(Lib *, Arena, i32 op, i32 flags, Str path);
+static i32  askhost(Lib *, Arena, i32 op, i32 flags, Str path, i32 why);
+static i32  markof(i32 bits);
 static i32  askspawn(Lib *, Arena *, Spawn *, i64 trace, Slice<Str> *wrap);
 // The trace hook's records of each fiber's commands (TraceRec): its
 // innermost open one (tracetop), whose START may be held (traceheld)
@@ -379,10 +380,11 @@ static void fdgive(Lib *l, i32 fd)
 static Opened libopen(Os *os, Arena scratch, Str path, i32 flags, i32 mode)
 {
     if (!(flags & OF_OWN)) {
-        i32 err = askhost((Lib *)os, scratch, UB_OPEN, flags&~(OF_OWN|OF_EXACT), path);
+        i32 hf  = flags & ~(OF_OWN|OF_EXACT|W_MASK);
+        i32 err = askhost((Lib *)os, scratch, UB_OPEN, hf, path, markof(flags));
         if (err) return {BADHANDLE, err};
     }
-    Opened r = plt_open(os, scratch, path, flags&~OF_OWN, mode);
+    Opened r = plt_open(os, scratch, path, flags&~(OF_OWN|W_MASK), mode);
     if (r.h!=BADHANDLE && fdtake((Lib *)os, (i32)r.h)<0) {
         r.h   = BADHANDLE;
         r.err = E_MFILE;
@@ -393,7 +395,7 @@ static Opened libopen(Os *os, Arena scratch, Str path, i32 flags, i32 mode)
 static Opened libtempfile(Os *os, Arena scratch)
 {
     i32 flags = UB_READ|UB_WRITE|UB_CREATE|UB_EXCL;
-    i32 err   = askhost((Lib *)os, scratch, UB_TEMPFILE, flags, tempdir(os));
+    i32 err   = askhost((Lib *)os, scratch, UB_TEMPFILE, flags, tempdir(os), UB_WHY_HEREDOC);
     if (err) return {BADHANDLE, err};
     Opened r = plt_tempfile(os, scratch);
     if (r.h!=BADHANDLE && fdtake((Lib *)os, (i32)r.h)<0) {
@@ -403,19 +405,23 @@ static Opened libtempfile(Os *os, Arena scratch)
     return r;
 }
 
-// A rename is asked as an open of its target that replaces it
+// A rename is asked as an open of its target that replaces it. Only
+// the history file is renamed (histreplace).
 static i32 librename(Os *os, Arena scratch, Str from, Str to)
 {
-    i32 err = askhost((Lib *)os, scratch, UB_OPEN, UB_WRITE|UB_CREATE|UB_TRUNC, to);
+    i32 flags = UB_WRITE|UB_CREATE|UB_TRUNC;
+    i32 err   = askhost((Lib *)os, scratch, UB_OPEN, flags, to, UB_WHY_HISTORY);
     return err ? err : plt_rename(os, scratch, from, to);
 }
 
 static Stat libstat(Os *os, Arena scratch, Str path, b32 follow)
 {
     b32 own = follow & ST_OWN;
+    i32 why = markof(follow);
     follow &= ~ST_OWN;
+    follow &= ~W_MASK;
     if (!own) {
-        i32 err = askhost((Lib *)os, scratch, UB_STAT, follow ? 0 : UB_NOFOLLOW, path);
+        i32 err = askhost((Lib *)os, scratch, UB_STAT, follow ? 0 : UB_NOFOLLOW, path, why);
         if (err) {
             Stat s = {};
             s.err = err;
@@ -430,19 +436,21 @@ static i32 libaccess(Os *os, Arena scratch, Str path, i32 mode)
 {
     i32 flags = (mode&4 ? UB_READ : 0) | (mode&2 ? UB_WRITE : 0) |
                 (mode&1 ? UB_EXEC : 0);
-    if (askhost((Lib *)os, scratch, UB_STAT, flags, path)) return 0;
+    if (askhost((Lib *)os, scratch, UB_STAT, flags, path, UB_WHY_TEST)) return 0;
     return plt_access(os, scratch, path, mode);
 }
 
 static Str libreadlink(Os *os, Arena *a, Str path)
 {
-    if (askhost((Lib *)os, *a, UB_READLINK, UB_NOFOLLOW, path)) return {};
+    if (askhost((Lib *)os, *a, UB_READLINK, UB_NOFOLLOW, path, UB_WHY_OTHER)) return {};
     return plt_readlink(os, a, path);
 }
 
+// *err holds the mark (pathlist)
 static Dirent *liblist(Os *os, Arena *a, Str dir, i32 *err)
 {
-    *err = askhost((Lib *)os, *a, UB_LIST, UB_READ, dir);
+    i32 why = markof(*err);
+    *err = askhost((Lib *)os, *a, UB_LIST, UB_READ, dir, why);
     return *err ? 0 : plt_list(os, a, dir, err);
 }
 

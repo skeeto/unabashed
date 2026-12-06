@@ -1143,7 +1143,7 @@ static Str runcapture(Shell *sh, Arena *a, Str src, b32 kind)
                 return {};
             }
             i32 err;
-            Str data = readwholefile(sh, a, name, &err);
+            Str data = readwholefile<W_REDIRECT>(sh, a, name, &err);
             if (err) {
                 Str msg = concat3(a, name, Str(": "), errtext(err));
                 shellerror(sh, *a, msg);
@@ -1380,7 +1380,7 @@ static File *openwin(Shell *sh, Arena *a, Str name, i32 flags)
         } else if (!err && full) {
             // Writes fail: the shell's with ENOSPC, a program's on a
             // handle opened only for reading
-            Opened o = os_open(sh->os, *a, path, OF_READ, 0);
+            Opened o = os_open(sh->os, *a, path, OF_READ|W_REDIRECT, 0);
             err = o.err;
             if (!err) {
                 File *f = newfile(sh, F_OS, flags);
@@ -1397,7 +1397,7 @@ static File *openwin(Shell *sh, Arena *a, Str name, i32 flags)
             f->ownmem = 1;
             return f;
         }
-        Stat st = pathstat(sh, *a, name, 1);
+        Stat st = pathstat(sh, *a, name, 1|W_REDIRECT);
         err = st.err ? st.err : st.type==FT_DIR ? E_ISDIR : E_ACCES;
     } else if (r.kind == PK_CYGDRIVE) {
         err = E_ISDIR;
@@ -1407,7 +1407,7 @@ static File *openwin(Shell *sh, Arena *a, Str name, i32 flags)
         shellerror(sh, *a, msg);
         return 0;
     }
-    Opened o = os_open(sh->os, *a, path, flags|createflags(sh), createmode(sh));
+    Opened o = os_open(sh->os, *a, path, flags|createflags(sh)|W_REDIRECT, createmode(sh));
     if (o.err) {
         Str msg = concat3(a, name, Str(": "), errtext(o.err));
         shellerror(sh, *a, msg);
@@ -1442,7 +1442,7 @@ static File *openfile(Shell *sh, Arena *a, Str name, i32 flags, Str who = {})
         f->refs++;
         return f;
     }
-    Opened o = os_open(sh->os, *a, path, flags|createflags(sh), createmode(sh));
+    Opened o = os_open(sh->os, *a, path, flags|createflags(sh)|W_REDIRECT, createmode(sh));
     if (o.err) {
         Str msg = concat3(a, name, Str(": "), errtext(o.err));
         shellerror(sh, *a, msg);
@@ -1480,7 +1480,7 @@ static b32 clobbers(Shell *sh, Arena *a, Str name, Str who = {})
 {
     if (restrictedwrite(sh, a, name, who)) return 1;
     if (!sh->opt[O_NOCLOBBER]) return 0;
-    Stat st = pathstat(sh, *a, name, 1);
+    Stat st = pathstat(sh, *a, name, 1|W_REDIRECT);
     if (!st.err && st.type==FT_FILE) {
         Str msg = concat(a, who.len ? who : name, ": cannot overwrite existing file");
         shellerror(sh, *a, msg);
@@ -2069,7 +2069,7 @@ static Str commandpath(Shell *sh, Arena *a, Str name, b32 enter)
 {
     HashCmd *h = hashfind(sh, name);
     if (h && sh->shopt[S_CHECKHASH]) {
-        Stat st = pathstat(sh, *a, h->path, 1);
+        Stat st = pathstat(sh, *a, h->path, 1|W_COMMAND);
         if (!canexec(sh, st)) {
             hashremove(sh, name);
             h = 0;
@@ -2976,7 +2976,8 @@ static b32 binaryfile(Str s)
 }
 
 // A file's whole content, or an error. own: OF_OWN for a file the shell
-// reads for itself (the password file), not one the script names.
+// reads for itself (the password file), else what the script names it
+// for (W_*).
 template<i32 own>
 static Str readwholefile(Shell *sh, Arena *a, Str path, i32 *err)
 {
@@ -3176,7 +3177,7 @@ static i32 runexternal(Shell *sh, Arena a, Str *argv, iz argc, Slice<Str> env,
         return 126;
     }
     if (err==E_NOEXEC && sh->pathmode==PM_NATIVE &&
-        !canexec(sh, pathstat(sh, a, path, 1))) {
+        !canexec(sh, pathstat(sh, a, path, 1|W_COMMAND))) {
         // Windows ran what native mode does not count as executable (a
         // text file without #! or extension): as busybox-w32, refused
         // rather than run as shell code (msys mode runs it, as Git Bash)
@@ -3191,7 +3192,7 @@ static i32 runexternal(Shell *sh, Arena a, Str *argv, iz argc, Slice<Str> env,
         if constexpr (LIBMODE) {
             if (sh->spawngrp) pipedemote(sh);  // a grouped pipeline's last
         }
-        Str src = readwholefile(sh, &a, path, &err);
+        Str src = readwholefile<W_SCRIPT>(sh, &a, path, &err);
         if (err) {
             // that subshell cannot open it, and says so with no line
             syserror(sh, a, concat3(&a, path, Str(": "), errtext(err)));
@@ -3307,7 +3308,7 @@ static i32 runexternal(Shell *sh, Arena a, Str *argv, iz argc, Slice<Str> env,
         if (sh->sig->waitsig) waitdone(sh, killed ? sigbit(killed) : 0, 0);
         return status;
     }
-    Stat s = pathstat(sh, a, path, 1);
+    Stat s = pathstat(sh, a, path, 1|W_COMMAND);
     if (!s.err && s.type==FT_DIR) {
         err = E_ISDIR;
     } else if (canexec(sh, s) && err!=E_2BIG && err!=E_NOMEM) {
@@ -4707,7 +4708,7 @@ static Stat envstat(void *ctx, Str path, b32 follow)
     Shell   *sh = t->sh;
     i64      fd = envfd(sh, path);
     if (fd >= 0) return fdstat(sh, fd);
-    return pathstat(sh, *t->a, path, follow);
+    return pathstat(sh, *t->a, path, follow|W_TEST);
 }
 
 // As bash's sh_eaccess: the platform's answer, else (a descriptor, the

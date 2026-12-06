@@ -292,6 +292,7 @@ static b32 canexec(Shell *sh, Stat st)
 // tries busybox-w32's extensions after the bare name, unless the name
 // has one or ends in a dot. The result is relative when the PATH entry
 // is, as bash shows it.
+template<i32 why = W_COMMAND>
 static Str pathsearch(Shell *sh, Arena *a, Str path, Str name, iz nth = 0)
 {
     b32 exts  = tryexts(sh, name);
@@ -304,7 +305,7 @@ static Str pathsearch(Shell *sh, Arena *a, Str path, Str name, iz nth = 0)
         Str base = joinpath(a, dir, name);
         for (iz e = -1; e < (exts ? countof(winexts) : 0); e++) {
             Str  cand = e<0 ? base : concat(a, base, winexts[e]);
-            Stat st   = pathstat(sh, *a, cand, 1);
+            Stat st   = pathstat(sh, *a, cand, 1|why);
             if (st.err || st.type==FT_DIR) continue;
             if (!canexec(sh, st)) {
                 lose = lose.data ? lose : cand;
@@ -324,7 +325,7 @@ static Str pathlookup(Shell *sh, Arena *a, Str name, iz nth = 0)
     Got g = getplain(sh, a, "PATH");
     if (!g.set) {
         // As bash: only the working directory, giving the bare name
-        Stat st = pathstat(sh, *a, name, 1);
+        Stat st = pathstat(sh, *a, name, 1|W_COMMAND);
         return !nth && !st.err && st.type!=FT_DIR ? name : Str{};
     }
     return pathsearch(sh, a, g.value, name, nth);
@@ -336,11 +337,11 @@ static Str pathlookup(Shell *sh, Arena *a, Str name, iz nth = 0)
 // goes in *st.
 static Str withext(Shell *sh, Arena *a, Str path, Stat *st)
 {
-    *st = pathstat(sh, *a, path, 1);
+    *st = pathstat(sh, *a, path, 1|W_COMMAND);
     if (canexec(sh, *st) || !tryexts(sh, path)) return path;
     for (iz e = 0; e < countof(winexts); e++) {
         Str  cand = concat(a, path, winexts[e]);
-        Stat x    = pathstat(sh, *a, cand, 1);
+        Stat x    = pathstat(sh, *a, cand, 1|W_COMMAND);
         if (canexec(sh, x)) {
             *st = x;
             return cand;
@@ -565,10 +566,10 @@ static Located locate(Shell *sh, Arena *a, Str path)
         return l;
     }
     l.native = r.native;
-    l.st     = os_stat(sh->os, *a, l.native, 1);
+    l.st     = os_stat(sh->os, *a, l.native, 1|W_COMMAND);
     if (l.st.err==E_NOENT && sh->pathmode==PM_MSYS && !hasext(l.native, ".exe")) {
         Str  exe = concat(a, l.native, ".exe");
-        Stat x   = os_stat(sh->os, *a, exe, 1);
+        Stat x   = os_stat(sh->os, *a, exe, 1|W_COMMAND);
         if (!x.err && x.type==FT_FILE) {
             l.native = exe;
             l.ext    = Str(".exe");
@@ -582,7 +583,7 @@ static Located locate(Shell *sh, Arena *a, Str path)
         // even beside a file of the bare name that cannot run
         for (iz e = 0; e < countof(winexts); e++) {
             Str  cand = concat(a, l.native, winexts[e]);
-            Stat x    = os_stat(sh->os, *a, cand, 1);
+            Stat x    = os_stat(sh->os, *a, cand, 1|W_COMMAND);
             if (!x.err && x.type==FT_FILE) {
                 l.native = cand;
                 l.ext    = winexts[e];
@@ -823,12 +824,12 @@ static b32 selfinterp(Shebang b)
 static Str findinterp(Shell *sh, Arena *a, Str interp)
 {
     Str  last = lastpart(interp);
-    Stat st   = pathstat(sh, *a, interp, 1);
+    Stat st   = pathstat(sh, *a, interp, 1|W_COMMAND);
     if (!st.err && st.type==FT_FILE) return interp;
     if (sh->pathmode==PM_NATIVE && !knownext(interp)) {
         for (iz e = 0; e < countof(winexts); e++) {
             Str cand = concat(a, interp, winexts[e]);
-            st = pathstat(sh, *a, cand, 1);
+            st = pathstat(sh, *a, cand, 1|W_COMMAND);
             if (!st.err && st.type==FT_FILE) return cand;
         }
     }
